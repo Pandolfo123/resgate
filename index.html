@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>RECONSTRUÇÃO v0.3.0 — Operação Aurora</title>
+<title>RECONSTRUÇÃO v0.4.0 — Operação Aurora</title>
 <style>
 * {
     box-sizing: border-box;
@@ -421,7 +421,7 @@ article button {
             e restabeleça o acesso à comunidade.
         </p>
         <button id="startGame">Iniciar operação</button>
-        <div id="version">PROTÓTIPO · VERSÃO 0.3.0</div>
+        <div id="version">PROTÓTIPO · VERSÃO 0.4.0</div>
     </article>
 </div>
 <div id="pauseOverlay">
@@ -538,7 +538,7 @@ function box(w, h, d, material, x, y, z, parent = scene) {
 // ==========================================
 const N=220, STEP=.5, AREA=STEP*STEP;
 const geo=new T.PlaneGeometry(110,110,N,N); geo.rotateX(-Math.PI/2);
-const pos=geo.attributes.position, heights=new Float32Array(pos.count), colors=new Float32Array(pos.count*3);
+const pos=geo.attributes.position, heights=new Float64Array(pos.count), colors=new Float32Array(pos.count*3);
 const ground=new T.Mesh(geo,new T.MeshStandardMaterial({vertexColors:true,roughness:1}));
 ground.receiveShadow=true; scene.add(ground);
 const baseColor=new T.Color(), stakes=[]; let assisted=false, placing=false, freeMode=false;
@@ -547,6 +547,13 @@ function refresh(){pos.needsUpdate=true;geo.attributes.color.needsUpdate=true;ge
 function heightAt(x,z){let u=clamp((x+55)/STEP,0,N-.001),v=clamp((z+55)/STEP,0,N-.001),i=Math.floor(u),j=Math.floor(v),a=u-i,b=v-j,k=j*(N+1)+i;return (1-b)*((1-a)*heights[k]+a*heights[k+1])+b*((1-a)*heights[k+N+1]+a*heights[k+N+2]);}
 for(let i=0;i<pos.count;i++){let x=pos.getX(i),z=pos.getZ(i); heights[i]=Math.max(0,3.2*(1-Math.abs(z)/4.2))*Math.max(0,1-Math.abs(x-1)/6);paint(i);}
 geo.setAttribute('color',new T.BufferAttribute(colors,3));refresh();
+// Massa em kg; substrato natural e camada móvel são contabilizados separadamente.
+const NAT=1800, LOOSE=1450, MAX_DENSITY=1950, BASE=-3;
+const natural=new Float64Array(pos.count), soilMass=new Float64Array(pos.count), soilVolume=new Float64Array(pos.count);
+for(let i=0;i<pos.count;i++){natural[i]=0;soilVolume[i]=heights[i]*AREA;soilMass[i]=soilVolume[i]*NAT;}
+let bucketMass=0, exportedMass=0, movedMass=0;
+const initialMass=soilMass.reduce((a,b)=>a+b,0)+pos.count*(-BASE)*AREA*NAT;
+function syncSoil(i){heights[i]=natural[i]+soilVolume[i]/AREA;paint(i);}
 const total=heights.reduce((a,b)=>a+b,0)*AREA;
 function nearby(x,z,r,fn){for(let j=Math.max(1,Math.floor((z-r+55)/STEP));j<=Math.min(N-1,Math.ceil((z+r+55)/STEP));j++)for(let i=Math.max(1,Math.floor((x-r+55)/STEP));i<=Math.min(N-1,Math.ceil((x+r+55)/STEP));i++){let k=j*(N+1)+i,d=Math.hypot(pos.getX(k)-x,pos.getZ(k)-z);if(d<r)fn(k,1-d/r);}}
 function target(x,z){if(stakes.length<2)return -3;let a=stakes[0],b=stakes[1],dx=b.x-a.x,dz=b.z-a.z,t=clamp(((x-a.x)*dx+(z-a.z)*dz)/(dx*dx+dz*dz||1),0,1);return a.y+(b.y-a.y)*t;}
@@ -1083,6 +1090,7 @@ function updateMachine(dt) {
     rig.position.z = clamp(
         rig.position.z, -35, 35
     );
+    compactTracks(dt,Math.max(Math.abs(throttle),Math.abs(steering)));
     rig.position.y=heightAt(rig.position.x,rig.position.z);
     rig.rotation.order="YXZ"; const sx=Math.sin(heading),cz=Math.cos(heading); rig.rotation.x=-Math.atan2(heightAt(rig.position.x+sx,rig.position.z+cz)-heightAt(rig.position.x-sx,rig.position.z-cz),2); rig.rotation.z=Math.atan2(heightAt(rig.position.x+cz,rig.position.z-sx)-heightAt(rig.position.x-cz,rig.position.z+sx),2);
     const rotation =
@@ -1137,8 +1145,49 @@ function updateMachine(dt) {
 // ==========================================
 // SISTEMA DE ESCAVAÇÃO
 // ==========================================
-function updateDigging(dt){if(!(actions.dig||keys[' ']))return;let dug=0;nearby(tip.x,tip.z,1.25,(i,w)=>{let h=heights[i],floor=assisted&&stakes.length===2?target(pos.getX(i),pos.getZ(i)):-3;if(tip.y>h+.65||tip.y<h-2)return;let v=Math.max(0,Math.min((h-floor)*AREA,dt*DIG_SPEED*w*AREA,CAPACITY-load));heights[i]-=v/AREA;load+=v;dug+=v;paint(i);});if(dug){refresh();notify('Escavando…');}else notify(load>=CAPACITY-.001?'Caçamba cheia.':'Aproxime a caçamba do solo.');}
-function updateDumping(){if(!(actions.dump||keys.x)||load<=0)return;let points=[],sum=0;nearby(tip.x,tip.z,1.6,(i,w)=>{points.push([i,w]);sum+=w;});if(!sum)return;for(let [i,w] of points){heights[i]+=load*w/sum/AREA;paint(i);}load=0;refresh();notify('Terra depositada.');}
+function updateDigging(dt){
+ if(!(actions.dig||keys[' ']) || actions.dump||keys.x)return;
+ let dug=0;
+ nearby(tip.x,tip.z,1.25,(i,w)=>{
+  const h=heights[i], floor=Math.max(BASE,assisted&&stakes.length===2?target(pos.getX(i),pos.getZ(i)):BASE);
+  if(tip.y>h+.65||tip.y<h-2)return;
+  let wanted=Math.max(0,Math.min((h-floor)*AREA,dt*DIG_SPEED*w*AREA));
+  const density=soilVolume[i]>1e-10?soilMass[i]/soilVolume[i]:NAT;
+  let v=Math.min(wanted,soilVolume[i],Math.max(0,CAPACITY*LOOSE-bucketMass)/density);
+  let m=v*density;soilVolume[i]-=v;soilMass[i]-=m;bucketMass+=m;dug+=m;wanted-=v;
+  v=Math.max(0,Math.min(wanted,(natural[i]-BASE)*AREA,(CAPACITY*LOOSE-bucketMass)/NAT));
+  natural[i]-=v/AREA;bucketMass+=v*NAT;dug+=v*NAT;syncSoil(i);
+ });
+ load=bucketMass/LOOSE;movedMass+=dug;
+ if(dug){refresh();notify('Escavando…');}else notify(load>=CAPACITY-.001?'Caçamba cheia.':'Aproxime a caçamba do solo.');
+}
+function updateDumping(dt){
+ if(!(actions.dump||keys.x)||bucketMass<=0)return;
+ if(tip.y<heightAt(tip.x,tip.z)-.15)return;
+ const points=[];let sum=0;
+ nearby(tip.x,tip.z,.95,(i,w)=>{w=w*w;points.push([i,w]);sum+=w;});
+ if(!sum)return;
+ const mass=Math.min(bucketMass,LOOSE*2.5*dt);let remaining=mass;
+ for(let j=0;j<points.length;j++){const [i,w]=points[j];const m=j===points.length-1?remaining:mass*w/sum;remaining-=m;soilMass[i]+=m;soilVolume[i]+=m/LOOSE;syncSoil(i);}
+ bucketMass-=mass;load=bucketMass/LOOSE;refresh();notify('Descarregando…');
+}
+let compactClock=0;
+function compactTracks(dt,activity){
+ if(activity<.02){compactClock=0;return;}
+ compactClock+=dt;if(compactClock<.12)return;const elapsed=compactClock;compactClock=0;
+ const c=Math.cos(heading),s=Math.sin(heading),x=rig.position.x,z=rig.position.z;let changed=false;
+ nearby(x,z,2.2,(i)=>{const dx=pos.getX(i)-x,dz=pos.getZ(i)-z,lx=dx*c-dz*s,lz=dx*s+dz*c;
+ if(Math.abs(Math.abs(lx)-1)>.40||Math.abs(lz)>1.6||soilMass[i]<=0)return;
+ const min=soilMass[i]/MAX_DENSITY,old=soilVolume[i];
+ soilVolume[i]=Math.max(min,old-(old-min)*(1-Math.exp(-elapsed*activity*1.3)));
+ if(old-soilVolume[i]>1e-8){syncSoil(i);changed=true;}
+ });if(changed)refresh();
+}
+let auditClock=0;
+function auditSoil(dt){auditClock+=dt;if(auditClock<.5)return;auditClock=0;let mass=0;for(let i=0;i<pos.count;i++)mass+=soilMass[i]+(natural[i]-BASE)*AREA*NAT;
+ const error=mass+bucketMass+exportedMass-initialMass;
+ ui('soilAudit').textContent='Caçamba: '+(bucketMass/1000).toFixed(2)+' t | Movimentado: '+(movedMass/1000).toFixed(2)+' t | Balanço: '+error.toFixed(3)+' kg';
+}
 function roadProgress(){let left=0;for(let i=0;i<pos.count;i++)if(Math.abs(pos.getX(i))<4.5&&Math.abs(pos.getZ(i))<5)left+=Math.max(0,heights[i])*AREA;return Math.max(0,initialRoad-left);}
 const initialRoad=(()=>{let v=0;for(let i=0;i<pos.count;i++)if(Math.abs(pos.getX(i))<4.5&&Math.abs(pos.getZ(i))<5)v+=Math.max(0,heights[i])*AREA;return v;})();
 // ATUALIZAÇÃO DA MISSÃO
@@ -1209,6 +1258,7 @@ for(let k of ['mode','quality','shadows','sensitivity','volume'])ui(k).oninput=e
 ui('settingsBtn').onclick=()=>{clearControls();ui('settings').style.display='block';bindingUI();};ui('closeSettings').onclick=()=>ui('settings').style.display='none';ui('defaults').onclick=()=>{settings={...defaults,bindings:{}};applySettings();bindingUI();};applySettings();
 let line=null;function addStake(p){if(stakes.length>=2){notify('Remova as estacas para definir nova linha.');return;}let y=Number(ui('stakeHeight').value);if(!Number.isFinite(y))return;let mesh=box(.12,1.5,.12,yellow,p.x,y+.75,p.z);stakes.push({x:p.x,z:p.z,y,mesh});if(stakes.length===2){let [a,b]=stakes;line=new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(a.x,a.y+.1,a.z),new T.Vector3(b.x,b.y+.1,b.z)]),new T.LineBasicMaterial({color:0xffff00,depthTest:false}));scene.add(line);ui('stakeInfo').textContent='Inclinação: '+(100*(b.y-a.y)/Math.max(.01,Math.hypot(b.x-a.x,b.z-a.z))).toFixed(1)+'%';}else ui('stakeInfo').textContent='1 estaca colocada';}
 ui('stakeBtn').onclick=()=>{clearControls();ui('survey').style.display='block';};ui('closeSurvey').onclick=()=>ui('survey').style.display='none';ui('placeStake').onclick=()=>{placing=true;ui('survey').style.display='none';notify('Clique no terreno para posicionar a estaca.',5);};ui('clearStakes').onclick=()=>{stakes.forEach(a=>scene.remove(a.mesh));stakes.length=0;if(line)scene.remove(line);line=null;ui('stakeInfo').textContent='';};ui('assist').onchange=e=>assisted=e.target.checked;ui('freeMode').onchange=e=>freeMode=e.target.checked;
+const audit=document.createElement('div');audit.id='soilAudit';audit.style.cssText='position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:15;background:#17251dcc;color:white;padding:5px 9px;border-radius:6px;font:11px sans-serif;pointer-events:none;white-space:nowrap';audit.textContent='Balanço de massa: 0 kg';document.body.append(audit);
 let last = performance.now();
 function loop(ms) {
     requestAnimationFrame(loop);
@@ -1220,7 +1270,8 @@ function loop(ms) {
     if (started && !paused && ui('settings').style.display!=='block' && ui('survey').style.display!=='block') {
         updateMachine(dt);
         updateDigging(dt);
-        updateDumping();
+        updateDumping(dt);
+        auditSoil(dt);
         updateMission();
         updateHUD(dt);
     }
@@ -1247,7 +1298,7 @@ updateCamera();
 requestAnimationFrame(loop);
 // ==========================================
 // RECONSTRUÇÃO — OPERAÇÃO AURORA
-// VERSÃO 0.3.0
+// VERSÃO 0.4.0
 // ==========================================
 </script>
 </body>
