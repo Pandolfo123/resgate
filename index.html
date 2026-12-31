@@ -1,4 +1,377 @@
 
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reconstrução — Operação Aurora</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#182322;color:white;font:15px system-ui;overflow:hidden}
+canvas{display:block}
+#hud{position:absolute;top:20px;left:20px;background:#172421df;padding:18px;border-left:4px solid #efb54a;border-radius:8px;max-width:340px}
+h1{font-size:20px;margin:0 0 8px}
+small{color:#b7c6c0}
+progress{width:100%;accent-color:#efb54a}
+#bottom{position:absolute;bottom:15px;left:50%;transform:translateX(-50%);display:flex;gap:7px;flex-wrap:wrap;justify-content:center;width:95%}
+button{background:#253a35e8;color:white;border:1px solid #82968b;border-radius:8px;padding:12px;touch-action:none;font-weight:bold}
+#msg{color:#ffd477;margin-top:8px}
+#intro{position:absolute;inset:0;display:grid;place-items:center;background:#10201bcc;z-index:5}
+article{max-width:480px;padding:32px;background:#24362f;border-radius:16px}
+article button{background:#b47b25}
+</style>
+
+<div id="hud">
+<small>OPERAÇÃO AURORA / CAPÍTULO 01</small>
+<h1>Estrada da Serra</h1>
+<div id="objective">Remova o deslizamento e libere a estrada.</div>
+<progress id="bar" value="0" max="100"></progress>
+<div id="stats"></div>
+<div id="msg"></div>
+</div>
+
+<div id="bottom"></div>
+
+<div id="intro">
+<article>
+<small>SIMULADOR DE RECONSTRUÇÃO</small>
+<h1>RECONSTRUÇÃO</h1>
+<p>Uma tempestade isolou a comunidade de Vale Verde. A equipe de emergência precisa atravessar a estrada. Você é o primeiro operador a chegar.</p>
+<p>Dirija até a terra, abaixe o braço, escave e descarregue fora da estrada. Use os controles na tela ou o teclado AZERTY.</p>
+<button onclick="this.closest('#intro').remove()">Iniciar operação</button>
+</article>
+</div>
+
+<script type="module">
+import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const scene=new T.Scene();
+scene.background=new T.Color(0xa9c7cc);
+scene.fog=new T.FogExp2(0xa9c7cc,.012);
+
+const camera=new T.PerspectiveCamera(55,innerWidth/innerHeight,.1,250);
+const r=new T.WebGLRenderer({antialias:true});
+r.setSize(innerWidth,innerHeight);
+r.setPixelRatio(Math.min(devicePixelRatio,2));
+r.shadowMap.enabled=true;
+r.shadowMap.type=T.PCFSoftShadowMap;
+document.body.prepend(r.domElement);
+
+scene.add(new T.HemisphereLight(0xfff4db,0x58664b,2));
+const sun=new T.DirectionalLight(0xffe4b2,3);
+sun.position.set(-25,45,20);
+sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);
+Object.assign(sun.shadow.camera,{
+left:-45,right:45,top:45,bottom:-45
+});
+scene.add(sun);
+
+const mat=c=>new T.MeshStandardMaterial({color:c,roughness:.9});
+const grass=mat(0x657e48);
+const asphalt=mat(0x4c5150);
+const yellow=mat(0xe4a72b);
+const dark=mat(0x282e2d);
+const soil=mat(0x90603b);
+const glass=mat(0x477783);
+
+function box(w,h,d,m,x,y,z,parent=scene){
+let o=new T.Mesh(new T.BoxGeometry(w,h,d),m);
+o.position.set(x,y,z);
+o.castShadow=o.receiveShadow=true;
+parent.add(o);
+return o;
+}
+
+box(110,.5,110,grass,0,-.3,0);
+box(9,.08,100,asphalt,0,0,0);
+
+for(let z=-48;z<50;z+=5)
+box(.12,.02,2,mat(0xe8dfb9),0,.06,z);
+
+let seed=42;
+function rand(){
+seed=(seed*1664525+1013904223)>>>0;
+return seed/4294967296;
+}
+
+for(let i=0;i<35;i++){
+let x=12+rand()*32,z=-45+rand()*90;
+let hill=new T.Mesh(
+new T.DodecahedronGeometry(5+rand()*8,1),grass
+);
+hill.position.set(x,0,z);
+hill.scale.y=.6+rand();
+hill.castShadow=true;
+hill.receiveShadow=true;
+scene.add(hill);
+}
+
+for(let i=0;i<85;i++){
+let x=(rand()<.5?-1:1)*(8+rand()*40);
+let z=rand()*95-47;
+if(x>0&&x<17&&Math.abs(z)<12)continue;
+box(.35,2.5,.35,soil,x,1.25,z);
+let tree=new T.Mesh(
+new T.ConeGeometry(1.6+rand(),4+rand()*2,7),
+mat(0x365c38)
+);
+tree.position.set(x,4,z);
+tree.castShadow=true;
+scene.add(tree);
+}
+
+const cells=[];
+const n=18;
+
+for(let i=0;i<n;i++){
+for(let j=0;j<14;j++){
+let x=-4.25+i*.5,z=-3.5+j*.5;
+let h=Math.max(0,
+3.2*(1-Math.abs(z)/4.2)*
+(.55+.45*(x+4.5)/9)+rand()*.35
+);
+let o=box(.51,h,.51,
+mat(new T.Color().setHSL(
+.075+rand()*.025,.35,.29+rand()*.12
+)),x,h/2+.04,z);
+cells.push({x,z,h,o});
+}
+}
+
+const total=cells.reduce((s,c)=>s+c.h,0);
+let removed=0,load=0,disposed=0;
+
+const rig=new T.Group();
+scene.add(rig);
+rig.position.set(0,0,12);
+
+for(let x of [-1,1]){
+box(.65,.65,3.1,dark,x,.4,0,rig);
+for(let j=0;j<12;j++)
+box(.72,.08,.13,mat(0x525956),
+x,.76,-1.45+j*.26,rig);
+}
+
+box(2.1,.45,2.5,yellow,0,.95,0,rig);
+
+const turret=new T.Group();
+rig.add(turret);
+turret.position.y=1.2;
+
+box(2.1,.8,2.1,yellow,0,.4,.2,turret);
+box(.9,1.25,1.25,glass,-.55,1.35,.05,turret);
+box(1,.12,1.4,yellow,-.55,2,.05,turret);
+box(1.6,.65,.65,yellow,0,.65,1.3,turret);
+
+const boom=new T.Group();
+turret.add(boom);
+boom.position.set(.45,.65,-.8);
+box(.38,.42,2.8,yellow,0,0,-1.4,boom);
+
+const stick=new T.Group();
+boom.add(stick);
+stick.position.z=-2.8;
+box(.3,.33,2.1,yellow,0,0,-1.05,stick);
+
+const bucket=new T.Group();
+stick.add(bucket);
+bucket.position.z=-2.1;
+
+box(.95,.18,.85,dark,0,-.25,-.2,bucket);
+box(.95,.65,.16,dark,0,.02,.2,bucket);
+
+for(let x of [-.42,.42])
+box(.12,.55,.85,dark,x,0,-.2,bucket);
+
+for(let i=0;i<4;i++)
+box(.12,.12,.25,dark,-.36+i*.24,-.25,-.7,bucket);
+
+const cargo=box(.7,.35,.6,soil,0,0,-.2,bucket);
+cargo.visible=false;
+
+let heading=0,swing=0,a=.55,b=-1.0;
+const keys={};
+
+const buttons=[
+['Z','Avançar'],
+['S','Ré'],
+['Q','Esq.'],
+['D','Dir.'],
+['A','Girar E'],
+['E','Girar D'],
+['R','Braço ↑'],
+['F','Braço ↓'],
+['T','Caçamba ↑'],
+['G','Caçamba ↓'],
+[' ','Escavar'],
+['X','Descarregar']
+];
+
+for(const [k,l] of buttons){
+let el=document.createElement('button');
+el.textContent=l+' '+(k===' '?'␣':k);
+el.onpointerdown=e=>{
+el.setPointerCapture(e.pointerId);
+keys[k.toLowerCase()]=true;
+};
+el.onpointerup=el.onpointercancel=()=>{
+keys[k.toLowerCase()]=false;
+};
+bottom.append(el);
+}
+
+onkeydown=e=>{
+keys[e.key.toLowerCase()]=true;
+if(e.key===' ')e.preventDefault();
+};
+
+onkeyup=e=>keys[e.key.toLowerCase()]=false;
+onblur=()=>Object.keys(keys).forEach(k=>keys[k]=false);
+
+const dump=box(6,.05,8,mat(0xb5a16e),-9,.03,8);
+let pile=box(4,.01,5,soil,-9,.06,8);
+const tip=new T.Vector3();
+
+let last=0,done=false;
+
+function loop(ms){
+
+requestAnimationFrame(loop);
+
+let dt=Math.min((ms-last)/1000,.05)||.016;
+last=ms;
+
+heading+=((keys.q?1:0)-(keys.d?1:0))*dt*1.3;
+rig.rotation.y=heading;
+
+let v=((keys.z?1:0)-(keys.s?1:0))*dt*4;
+
+rig.position.x-=Math.sin(heading)*v;
+rig.position.z-=Math.cos(heading)*v;
+
+rig.position.x=T.MathUtils.clamp(rig.position.x,-20,20);
+rig.position.z=T.MathUtils.clamp(rig.position.z,-35,35);
+
+swing+=((keys.a?1:0)-(keys.e?1:0))*dt;
+turret.rotation.y=swing;
+
+a=T.MathUtils.clamp(
+a+((keys.r?1:0)-(keys.f?1:0))*dt,-.15,1.15
+);
+
+b=T.MathUtils.clamp(
+b+((keys.t?1:0)-(keys.g?1:0))*dt,-1.7,.2
+);
+
+boom.rotation.x=a;
+stick.rotation.x=b;
+bucket.rotation.x=-.25;
+
+scene.updateMatrixWorld(true);
+bucket.getWorldPosition(tip);
+
+if(keys[' ']&&load<5){
+
+let dug=0;
+
+for(let c of cells){
+
+if(
+Math.hypot(c.x-tip.x,c.z-tip.z)<1.25
+&&tip.y<c.h+1.2
+&&tip.y>-.6
+&&c.h>0
+){
+
+let d=Math.min(c.h,dt*1.7,5-load);
+
+c.h-=d;
+load+=d;
+removed+=d;
+dug+=d;
+
+c.o.scale.y=Math.max(
+.001,c.h/c.o.geometry.parameters.height
+);
+
+c.o.position.y=c.h/2+.04;
+}
+}
+
+msg.textContent=dug
+?'Escavando…'
+:'Aproxime e abaixe a caçamba.';
+
+}else if(keys[' ']&&load>=4.99){
+
+msg.textContent='Caçamba cheia. Descarregue fora da estrada.';
+
+}
+
+if(keys.x&&load>0){
+
+if(
+Math.abs(tip.x+9)<4
+&&Math.abs(tip.z-8)<5
+){
+
+disposed+=load;
+load=0;
+
+pile.scale.y=1+disposed*5;
+pile.position.y=.06+disposed*.025;
+
+msg.textContent='Terra depositada.';
+
+}else{
+
+msg.textContent='Descarregue na área bege à esquerda.';
+
+}
+}
+
+cargo.visible=load>.05;
+
+bar.value=100*disposed/total;
+
+stats.textContent=
+`Estrada: ${Math.floor(100*removed/total)}% limpa · Caçamba: ${Math.round(load/5*100)}% · Depósito: ${Math.floor(100*disposed/total)}%`;
+
+if(!done&&disposed/total>.9){
+
+done=true;
+
+objective.textContent=
+'Missão concluída — acesso de emergência restabelecido!';
+
+msg.textContent='Vale Verde agradece.';
+
+}
+
+let offset=new T.Vector3(8,7,11)
+.applyAxisAngle(new T.Vector3(0,1,0),heading);
+
+camera.position.lerp(
+rig.position.clone().add(offset),.07
+);
+
+camera.lookAt(rig.position.x,1,rig.position.z-2);
+
+r.render(scene,camera);
+
+}
+
+requestAnimationFrame(loop);
+
+onresize=()=>{
+camera.aspect=innerWidth/innerHeight;
+camera.updateProjectionMatrix();
+r.setSize(innerWidth,innerHeight);
+};
+
+</script>
+</html>
+
 // ==========================================
 // RECONSTRUÇÃO — UPDATE v0.2.0
 // HUD MOBILE + SISTEMA DE CÂMERAS
