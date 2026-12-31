@@ -6,7 +6,7 @@
 <title>Resgate</title>
 <style>
 body{margin:0;background:#223;color:#fff;font-family:sans-serif;text-align:center}
-canvas{width:100%;max-width:800px;background:#9cf;display:block;margin:auto}
+canvas{width:100%;max-width:800px;display:block;margin:auto;background:linear-gradient(#5ab0f0,#cfeaff)}
 button{font-size:22px;padding:14px 18px;margin:4px;border-radius:10px;border:0}
 </style>
 </head>
@@ -19,33 +19,59 @@ button{font-size:22px;padding:14px 18px;margin:4px;border-radius:10px;border:0}
 </div>
 <script>
 const c=document.getElementById('c'),g=c.getContext('2d');
-const W=40,S=20,BASE=6,CAP=4;
+const W=40,S=20,BASE=6,CAP=4,TRUCK0=32,TRUCK1=37,MAXX=30;
 const h=Array(W).fill(BASE);
 for(let i=14;i<=22;i++)h[i]+=Math.max(0,6-Math.abs(i-18)*1.5)|0;
-let x=4,face=1,load=0,won=false,amb=-60;
+let x=4,face=1,load=0,won=false,amb=-60,money=0,truck=0,parts=[],t0=0;
 function ground(i){return 400-h[i]*S}
 function clear(){for(let i=8;i<=30;i++)if(h[i]>BASE)return false;return true}
-function move(d){x=Math.max(0,Math.min(W-1,x+d));face=d}
-function dig(){const t=x+face*2;if(t<0||t>=W)return;
- while(load<CAP&&h[t]>0){h[t]--;load++}}
-function dump(){const t=x+face*2;if(t<0||t>=W)return;
- while(load>0&&h[t]<18){h[t]++;load--}}
+function move(d){x=Math.max(0,Math.min(MAXX,x+d));face=d}
+function dust(px,py){for(let i=0;i<10;i++)parts.push({x:px,y:py,vx:(Math.random()-.5)*3,vy:-Math.random()*3,life:30})}
+function dig(){const t=x+face*2;if(t<0||t>=TRUCK0)return;
+ let got=false;
+ while(load<CAP&&h[t]>BASE){h[t]--;load++;got=true}
+ if(got)dust(t*S+10,ground(t));
+ else msg.textContent=load>=CAP?'Caçamba cheia! Despeje no caminhão.':'Aqui é solo firme, não dá pra cavar.'}
+function dump(){const t=x+face*2;
+ if(t<TRUCK0||t>TRUCK1){msg.textContent='Só dá pra despejar no caminhão!';return}
+ if(load==0)return;
+ money+=load*10;truck+=load;load=0;dust(t*S+10,ground(t)-30);msg.textContent='Carga despejada! +dinheiro'}
 l.onclick=()=>move(-1);r.onclick=()=>move(1);
 d.onclick=dig;p.onclick=dump;
 function draw(){
  g.clearRect(0,0,800,400);
- g.fillStyle='#753';
- for(let i=0;i<W;i++)g.fillRect(i*S,ground(i),S,h[i]*S);
- g.fillStyle='#444';g.fillRect(8*S,400-BASE*S-4,23*S,4);
- const ey=ground(x)-24;
- g.fillStyle='#fc0';g.fillRect(x*S-10,ey,40,24);
- g.fillStyle='#000';g.fillRect(x*S-10,ey+22,40,6);
- g.fillStyle='#fc0';g.fillRect(x*S+10+face*30-(face<0?10:0),ey+4,10,10);
- g.fillStyle='#fff';g.fillText('Carga: '+load+'/'+CAP,10,20);
+ g.fillStyle='rgba(255,255,255,.8)';
+ for(let i=0;i<3;i++){const cx=(i*300+t0*.2)%900-50;g.beginPath();g.arc(cx,60+i*20,22,0,7);g.arc(cx+25,65+i*20,18,0,7);g.fill()}
+ t0++;
+ for(let i=0;i<W;i++){
+  g.fillStyle='#6b4a2b';g.fillRect(i*S,ground(i),S,h[i]*S);
+  g.fillStyle='#3e9b3e';g.fillRect(i*S,ground(i),S,5)}
+ g.fillStyle='#333';g.fillRect(8*S,400-BASE*S-3,24*S,3);
+ // caminhão
+ const ty=400-BASE*S;
+ g.fillStyle='#c33';g.fillRect(TRUCK0*S,ty-34,5*S,26);
+ g.fillStyle='#a22';g.fillRect(TRUCK1*S-10,ty-46,30,38);
+ g.fillStyle='#6b4a2b';g.fillRect(TRUCK0*S+4,ty-34-Math.min(truck,40)/3,5*S-8,Math.min(truck,40)/3);
+ g.fillStyle='#000';g.beginPath();g.arc(TRUCK0*S+20,ty-6,8,0,7);g.arc(TRUCK1*S+5,ty-6,8,0,7);g.fill();
+ // escavadeira
+ const px=x*S+10,gy=ground(x);
+ g.fillStyle='#222';g.fillRect(px-24,gy-10,48,10);
+ g.fillStyle='#fc0';g.fillRect(px-18,gy-26,36,16);
+ g.fillRect(px-face*14-8,gy-40,16,14);
+ g.strokeStyle='#e9a800';g.lineWidth=6;
+ const sx=px+face*6,sy=gy-24,ex=sx+face*28,ey=sy-20,fx=ex+face*22,fy=ey+(load>0?6:22);
+ g.beginPath();g.moveTo(sx,sy);g.lineTo(ex,ey);g.lineTo(fx,fy);g.stroke();
+ g.fillStyle='#555';g.fillRect(fx-6,fy-2,12,10);
+ if(load>0){g.fillStyle='#6b4a2b';g.fillRect(fx-5,fy-4,10,4)}
+ // poeira
+ parts=parts.filter(q=>q.life>0);
+ for(const q of parts){q.x+=q.vx;q.y+=q.vy;q.vy+=.1;q.life--;g.fillStyle='rgba(140,100,60,'+q.life/30+')';g.fillRect(q.x,q.y,4,4)}
+ g.fillStyle='#000';g.font='16px sans-serif';
+ g.fillText('Carga: '+load+'/'+CAP+'   Dinheiro: R$ '+money,10,20);
  if(!won&&clear()){won=true;msg.textContent='Estrada livre! A ambulância vai passar.'}
  if(won){amb+=3;g.fillStyle='#fff';g.fillRect(amb,400-BASE*S-24,50,24);
   g.fillStyle='#e22';g.fillRect(amb+20,400-BASE*S-30,10,6);
-  if(amb>800){msg.textContent='Missão cumprida! Parabéns!'}}
+  if(amb>800)msg.textContent='Missão cumprida! Você ganhou R$ '+money}
  requestAnimationFrame(draw)}
 draw();
 </script>
