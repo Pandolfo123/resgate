@@ -1,373 +1,763 @@
 
-<!doctype html>
-<html lang="pt-BR">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Reconstrução — Operação Aurora</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;background:#182322;color:white;font:15px system-ui;overflow:hidden}
-canvas{display:block}
-#hud{position:absolute;top:20px;left:20px;background:#172421df;padding:18px;border-left:4px solid #efb54a;border-radius:8px;max-width:340px}
-h1{font-size:20px;margin:0 0 8px}
-small{color:#b7c6c0}
-progress{width:100%;accent-color:#efb54a}
-#bottom{position:absolute;bottom:15px;left:50%;transform:translateX(-50%);display:flex;gap:7px;flex-wrap:wrap;justify-content:center;width:95%}
-button{background:#253a35e8;color:white;border:1px solid #82968b;border-radius:8px;padding:12px;touch-action:none;font-weight:bold}
-#msg{color:#ffd477;margin-top:8px}
-#intro{position:absolute;inset:0;display:grid;place-items:center;background:#10201bcc;z-index:5}
-article{max-width:480px;padding:32px;background:#24362f;border-radius:16px}
-article button{background:#b47b25}
-</style>
+// ==========================================
+// RECONSTRUÇÃO — UPDATE v0.2.0
+// HUD MOBILE + SISTEMA DE CÂMERAS
+// ==========================================
 
-<div id="hud">
-<small>OPERAÇÃO AURORA / CAPÍTULO 01</small>
-<h1>Estrada da Serra</h1>
-<div id="objective">Remova o deslizamento e libere a estrada.</div>
-<progress id="bar" value="0" max="100"></progress>
-<div id="stats"></div>
-<div id="msg"></div>
+const oldHUD = document.getElementById('hud');
+const oldBottom = document.getElementById('bottom');
+
+oldHUD.style.display = 'none';
+oldBottom.style.display = 'none';
+
+const uiStyle = document.createElement('style');
+
+uiStyle.textContent = `
+:root {
+    --panel: rgba(15, 23, 24, .78);
+    --accent: #efb54a;
+}
+
+canvas {
+    touch-action: none;
+}
+
+#newHUD {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 3;
+    font-family: system-ui, sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+#newHUD button,
+#newHUD .joystick {
+    pointer-events: auto;
+    touch-action: none;
+}
+
+#missionPanel {
+    position: absolute;
+    top: max(12px, env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+    width: 185px;
+    background: var(--panel);
+    padding: 10px 12px;
+    border-radius: 9px;
+    backdrop-filter: blur(8px);
+}
+
+#missionLabel {
+    color: var(--accent);
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 1.5px;
+}
+
+#missionTitle {
+    font-size: 13px;
+    font-weight: 700;
+    margin: 3px 0 7px;
+}
+
+#missionTrack,
+#bucketTrack {
+    background: rgba(255,255,255,.15);
+    height: 5px;
+    border-radius: 5px;
+    overflow: hidden;
+}
+
+#missionFill,
+#bucketFill {
+    background: var(--accent);
+    height: 100%;
+    width: 0%;
+    transition: width .15s;
+}
+
+#missionPercent {
+    font-size: 10px;
+    color: #ddd;
+    margin-top: 5px;
+}
+
+#missionDetails {
+    display: none;
+    font-size: 11px;
+    line-height: 1.5;
+    color: #ddd;
+    margin-top: 10px;
+}
+
+#cameraTools {
+    position: absolute;
+    top: max(12px, env(safe-area-inset-top));
+    right: max(12px, env(safe-area-inset-right));
+    display: flex;
+    gap: 6px;
+}
+
+#newHUD button {
+    background: var(--panel);
+    color: white;
+    border: 1px solid rgba(255,255,255,.18);
+    border-radius: 9px;
+    font-size: 11px;
+    padding: 10px;
+    backdrop-filter: blur(5px);
+}
+
+#newHUD button:active {
+    background: #b9852d;
+}
+
+#cameraName {
+    position: absolute;
+    top: 62px;
+    right: 12px;
+    color: white;
+    font-size: 10px;
+    background: var(--panel);
+    padding: 5px 10px;
+    border-radius: 6px;
+}
+
+.joystick {
+    position: absolute;
+    bottom: 30px;
+    width: 112px;
+    height: 112px;
+    border-radius: 50%;
+    background: rgba(15,25,25,.25);
+    border: 1px solid rgba(255,255,255,.35);
+}
+
+.joystick::before {
+    content: '';
+    position: absolute;
+    inset: 15px;
+    border: 1px solid rgba(255,255,255,.12);
+    border-radius: 50%;
+}
+
+#driveJoystick {
+    left: max(24px, env(safe-area-inset-left));
+}
+
+#armJoystick {
+    right: max(24px, env(safe-area-inset-right));
+}
+
+.joyKnob {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 46px;
+    height: 46px;
+    transform: translate(-50%,-50%);
+    border-radius: 50%;
+    background: rgba(220,230,225,.55);
+    border: 1px solid rgba(255,255,255,.6);
+    box-shadow: 0 3px 12px #0003;
+}
+
+.joyLabel {
+    position: absolute;
+    bottom: -19px;
+    width: 100%;
+    text-align: center;
+    font-size: 9px;
+    letter-spacing: 1px;
+    text-shadow: 0 1px 3px black;
+}
+
+#rotationControls {
+    position: absolute;
+    right: 148px;
+    bottom: 32px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+#rotationControls button {
+    width: 42px;
+    height: 42px;
+    font-size: 23px;
+    padding: 0;
+}
+
+#actionControls {
+    position: absolute;
+    left: 148px;
+    bottom: 32px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+#actionControls button {
+    min-width: 70px;
+    height: 42px;
+    font-size: 10px;
+}
+
+#digButton {
+    color: #ffd477 !important;
+}
+
+#bucketPanel {
+    position: absolute;
+    bottom: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 120px;
+    background: var(--panel);
+    border-radius: 8px;
+    padding: 8px 10px;
+}
+
+#bucketLabel {
+    display: flex;
+    justify-content: space-between;
+    font-size: 9px;
+    margin-bottom: 5px;
+}
+
+#gameMessage {
+    position: absolute;
+    bottom: 65px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: 200px;
+    text-align: center;
+    font-size: 11px;
+    text-shadow: 0 2px 4px black;
+    color: #ffe2a0;
+}
+
+#rotateWarning {
+    display: none;
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%,-50%);
+    background: var(--panel);
+    padding: 15px;
+    border-radius: 10px;
+    text-align: center;
+    font-size: 12px;
+}
+
+@media (orientation: portrait) {
+    #rotateWarning {
+        display: block;
+    }
+}
+
+@media (max-height: 420px) {
+    .joystick {
+        width: 92px;
+        height: 92px;
+        bottom: 25px;
+    }
+
+    .joyKnob {
+        width: 38px;
+        height: 38px;
+    }
+
+    #rotationControls {
+        right: 125px;
+        bottom: 25px;
+    }
+
+    #actionControls {
+        left: 125px;
+        bottom: 25px;
+    }
+}
+`;
+
+document.head.appendChild(uiStyle);
+
+// ==========================================
+// NOVA INTERFACE
+// ==========================================
+
+const newHUD = document.createElement('div');
+newHUD.id = 'newHUD';
+
+newHUD.innerHTML = `
+<div id="missionPanel">
+    <div id="missionLabel">OPERAÇÃO AURORA · 01</div>
+    <div id="missionTitle">Estrada da Serra</div>
+
+    <div id="missionTrack">
+        <div id="missionFill"></div>
+    </div>
+
+    <div id="missionPercent">0% concluído</div>
+
+    <button id="missionToggle"
+        style="padding:4px 0;border:0;background:none">
+        Detalhes ▾
+    </button>
+
+    <div id="missionDetails">
+        Remova a terra da estrada e transporte
+        até a área bege de depósito.
+        <br><br>
+        Joystick esquerdo: condução.
+        <br>
+        Joystick direito: braço hidráulico.
+        <br>
+        Setas curvas: rotação da cabine.
+        <br>
+        Arraste o cenário para girar a câmera.
+        <br>
+        Use dois dedos para ajustar o zoom.
+    </div>
 </div>
 
-<div id="bottom"></div>
-
-<div id="intro">
-<article>
-<small>SIMULADOR DE RECONSTRUÇÃO</small>
-<h1>RECONSTRUÇÃO</h1>
-<p>Uma tempestade isolou a comunidade de Vale Verde. A equipe de emergência precisa atravessar a estrada. Você é o primeiro operador a chegar.</p>
-<p>Dirija até a terra, abaixe o braço, escave e descarregue fora da estrada. Use os controles na tela ou o teclado AZERTY.</p>
-<button onclick="this.closest('#intro').remove()">Iniciar operação</button>
-</article>
+<div id="cameraTools">
+    <button id="cameraSwitch">◉ Câmera</button>
+    <button id="cameraReset">↻</button>
+    <button id="pauseGame">Ⅱ</button>
 </div>
 
-<script type="module">
-import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+<div id="cameraName">Câmera livre</div>
 
-const scene=new T.Scene();
-scene.background=new T.Color(0xa9c7cc);
-scene.fog=new T.FogExp2(0xa9c7cc,.012);
+<div id="driveJoystick" class="joystick">
+    <div class="joyKnob"></div>
+    <div class="joyLabel">CONDUÇÃO</div>
+</div>
 
-const camera=new T.PerspectiveCamera(55,innerWidth/innerHeight,.1,250);
-const r=new T.WebGLRenderer({antialias:true});
-r.setSize(innerWidth,innerHeight);
-r.setPixelRatio(Math.min(devicePixelRatio,2));
-r.shadowMap.enabled=true;
-r.shadowMap.type=T.PCFSoftShadowMap;
-document.body.prepend(r.domElement);
+<div id="armJoystick" class="joystick">
+    <div class="joyKnob"></div>
+    <div class="joyLabel">HIDRÁULICA</div>
+</div>
 
-scene.add(new T.HemisphereLight(0xfff4db,0x58664b,2));
-const sun=new T.DirectionalLight(0xffe4b2,3);
-sun.position.set(-25,45,20);
-sun.castShadow=true;
-sun.shadow.mapSize.set(2048,2048);
-Object.assign(sun.shadow.camera,{
-left:-45,right:45,top:45,bottom:-45
+<div id="rotationControls">
+    <button id="rotateLeft">↶</button>
+    <button id="rotateRight">↷</button>
+</div>
+
+<div id="actionControls">
+    <button id="digButton">ESCAVAR</button>
+    <button id="dumpButton">DESCARGA</button>
+</div>
+
+<div id="bucketPanel">
+    <div id="bucketLabel">
+        <span>CAÇAMBA</span>
+        <span id="bucketPercent">0%</span>
+    </div>
+
+    <div id="bucketTrack">
+        <div id="bucketFill"></div>
+    </div>
+</div>
+
+<div id="gameMessage"></div>
+
+<div id="rotateWarning">
+    Gire o celular para a horizontal.
+</div>
+`;
+
+document.body.appendChild(newHUD);
+
+const ui = id => document.getElementById(id);
+
+ui('missionToggle').onclick = () => {
+    const details = ui('missionDetails');
+    const open = details.style.display === 'block';
+
+    details.style.display = open ? 'none' : 'block';
+
+    ui('missionToggle').textContent =
+        open ? 'Detalhes ▾' : 'Detalhes ▴';
+};
+
+// ==========================================
+// JOYSTICKS MULTITOUCH
+// ==========================================
+
+function createJoystick(id, mapping) {
+
+    const element = ui(id);
+    const knob = element.querySelector('.joyKnob');
+
+    let activePointer = null;
+
+    function update(event) {
+
+        const rect = element.getBoundingClientRect();
+
+        let x = event.clientX - rect.left - rect.width / 2;
+        let y = event.clientY - rect.top - rect.height / 2;
+
+        const radius = rect.width * .32;
+        const distance = Math.hypot(x, y);
+
+        if (distance > radius) {
+            x *= radius / distance;
+            y *= radius / distance;
+        }
+
+        knob.style.transform =
+            `translate(calc(-50% + ${x}px),
+                       calc(-50% + ${y}px))`;
+
+        const nx = x / radius;
+        const ny = y / radius;
+
+        keys[mapping.left] = nx < -.25;
+        keys[mapping.right] = nx > .25;
+        keys[mapping.up] = ny < -.25;
+        keys[mapping.down] = ny > .25;
+    }
+
+    element.addEventListener('pointerdown', event => {
+
+        if (activePointer !== null || paused) return;
+
+        event.preventDefault();
+
+        activePointer = event.pointerId;
+        element.setPointerCapture(event.pointerId);
+
+        update(event);
+    });
+
+    element.addEventListener('pointermove', event => {
+
+        if (event.pointerId === activePointer)
+            update(event);
+    });
+
+    function release(event) {
+
+        if (event.pointerId !== activePointer) return;
+
+        activePointer = null;
+
+        Object.values(mapping).forEach(key => {
+            keys[key] = false;
+        });
+
+        knob.style.transform = 'translate(-50%,-50%)';
+    }
+
+    element.addEventListener('pointerup', release);
+    element.addEventListener('pointercancel', release);
+    element.addEventListener('lostpointercapture', release);
+}
+
+createJoystick('driveJoystick', {
+    left: 'q',
+    right: 'd',
+    up: 'z',
+    down: 's'
 });
-scene.add(sun);
 
-const mat=c=>new T.MeshStandardMaterial({color:c,roughness:.9});
-const grass=mat(0x657e48);
-const asphalt=mat(0x4c5150);
-const yellow=mat(0xe4a72b);
-const dark=mat(0x282e2d);
-const soil=mat(0x90603b);
-const glass=mat(0x477783);
+createJoystick('armJoystick', {
+    left: 't',
+    right: 'g',
+    up: 'r',
+    down: 'f'
+});
 
-function box(w,h,d,m,x,y,z,parent=scene){
-let o=new T.Mesh(new T.BoxGeometry(w,h,d),m);
-o.position.set(x,y,z);
-o.castShadow=o.receiveShadow=true;
-parent.add(o);
-return o;
+function holdButton(id, key) {
+
+    const button = ui(id);
+
+    button.addEventListener('pointerdown', event => {
+        if (paused) return;
+
+        event.preventDefault();
+        button.setPointerCapture(event.pointerId);
+        keys[key] = true;
+    });
+
+    function release() {
+        keys[key] = false;
+    }
+
+    button.addEventListener('pointerup', release);
+    button.addEventListener('pointercancel', release);
+    button.addEventListener('lostpointercapture', release);
 }
 
-box(110,.5,110,grass,0,-.3,0);
-box(9,.08,100,asphalt,0,0,0);
+holdButton('rotateLeft', 'a');
+holdButton('rotateRight', 'e');
+holdButton('digButton', ' ');
+holdButton('dumpButton', 'x');
 
-for(let z=-48;z<50;z+=5)
-box(.12,.02,2,mat(0xe8dfb9),0,.06,z);
+// ==========================================
+// SISTEMA DE CÂMERAS
+// ==========================================
 
-let seed=42;
-function rand(){
-seed=(seed*1664525+1013904223)>>>0;
-return seed/4294967296;
-}
+let cameraMode = 0;
+let orbitYaw = .65;
+let orbitPitch = .48;
+let orbitDistance = 13;
 
-for(let i=0;i<35;i++){
-let x=12+rand()*32,z=-45+rand()*90;
-let hill=new T.Mesh(
-new T.DodecahedronGeometry(5+rand()*8,1),grass
-);
-hill.position.set(x,0,z);
-hill.scale.y=.6+rand();
-hill.castShadow=true;
-hill.receiveShadow=true;
-scene.add(hill);
-}
+let paused = false;
 
-for(let i=0;i<85;i++){
-let x=(rand()<.5?-1:1)*(8+rand()*40);
-let z=rand()*95-47;
-if(x>0&&x<17&&Math.abs(z)<12)continue;
-box(.35,2.5,.35,soil,x,1.25,z);
-let tree=new T.Mesh(
-new T.ConeGeometry(1.6+rand(),4+rand()*2,7),
-mat(0x365c38)
-);
-tree.position.set(x,4,z);
-tree.castShadow=true;
-scene.add(tree);
-}
-
-const cells=[];
-const n=18;
-
-for(let i=0;i<n;i++){
-for(let j=0;j<14;j++){
-let x=-4.25+i*.5,z=-3.5+j*.5;
-let h=Math.max(0,
-3.2*(1-Math.abs(z)/4.2)*
-(.55+.45*(x+4.5)/9)+rand()*.35
-);
-let o=box(.51,h,.51,
-mat(new T.Color().setHSL(
-.075+rand()*.025,.35,.29+rand()*.12
-)),x,h/2+.04,z);
-cells.push({x,z,h,o});
-}
-}
-
-const total=cells.reduce((s,c)=>s+c.h,0);
-let removed=0,load=0,disposed=0;
-
-const rig=new T.Group();
-scene.add(rig);
-rig.position.set(0,0,12);
-
-for(let x of [-1,1]){
-box(.65,.65,3.1,dark,x,.4,0,rig);
-for(let j=0;j<12;j++)
-box(.72,.08,.13,mat(0x525956),
-x,.76,-1.45+j*.26,rig);
-}
-
-box(2.1,.45,2.5,yellow,0,.95,0,rig);
-
-const turret=new T.Group();
-rig.add(turret);
-turret.position.y=1.2;
-
-box(2.1,.8,2.1,yellow,0,.4,.2,turret);
-box(.9,1.25,1.25,glass,-.55,1.35,.05,turret);
-box(1,.12,1.4,yellow,-.55,2,.05,turret);
-box(1.6,.65,.65,yellow,0,.65,1.3,turret);
-
-const boom=new T.Group();
-turret.add(boom);
-boom.position.set(.45,.65,-.8);
-box(.38,.42,2.8,yellow,0,0,-1.4,boom);
-
-const stick=new T.Group();
-boom.add(stick);
-stick.position.z=-2.8;
-box(.3,.33,2.1,yellow,0,0,-1.05,stick);
-
-const bucket=new T.Group();
-stick.add(bucket);
-bucket.position.z=-2.1;
-
-box(.95,.18,.85,dark,0,-.25,-.2,bucket);
-box(.95,.65,.16,dark,0,.02,.2,bucket);
-
-for(let x of [-.42,.42])
-box(.12,.55,.85,dark,x,0,-.2,bucket);
-
-for(let i=0;i<4;i++)
-box(.12,.12,.25,dark,-.36+i*.24,-.25,-.7,bucket);
-
-const cargo=box(.7,.35,.6,soil,0,0,-.2,bucket);
-cargo.visible=false;
-
-let heading=0,swing=0,a=.55,b=-1.0;
-const keys={};
-
-const buttons=[
-['Z','Avançar'],
-['S','Ré'],
-['Q','Esq.'],
-['D','Dir.'],
-['A','Girar E'],
-['E','Girar D'],
-['R','Braço ↑'],
-['F','Braço ↓'],
-['T','Caçamba ↑'],
-['G','Caçamba ↓'],
-[' ','Escavar'],
-['X','Descarregar']
+const cameraModes = [
+    'Câmera livre',
+    'Terceira pessoa',
+    'Cabine',
+    'Visão superior'
 ];
 
-for(const [k,l] of buttons){
-let el=document.createElement('button');
-el.textContent=l+' '+(k===' '?'␣':k);
-el.onpointerdown=e=>{
-el.setPointerCapture(e.pointerId);
-keys[k.toLowerCase()]=true;
-};
-el.onpointerup=el.onpointercancel=()=>{
-keys[k.toLowerCase()]=false;
-};
-bottom.append(el);
-}
+ui('cameraSwitch').onclick = () => {
 
-onkeydown=e=>{
-keys[e.key.toLowerCase()]=true;
-if(e.key===' ')e.preventDefault();
+    cameraMode = (cameraMode + 1) % cameraModes.length;
+
+    ui('cameraName').textContent =
+        cameraModes[cameraMode];
 };
 
-onkeyup=e=>keys[e.key.toLowerCase()]=false;
-onblur=()=>Object.keys(keys).forEach(k=>keys[k]=false);
+ui('cameraReset').onclick = () => {
 
-const dump=box(6,.05,8,mat(0xb5a16e),-9,.03,8);
-let pile=box(4,.01,5,soil,-9,.06,8);
-const tip=new T.Vector3();
-
-let last=0,done=false;
-
-function loop(ms){
-
-requestAnimationFrame(loop);
-
-let dt=Math.min((ms-last)/1000,.05)||.016;
-last=ms;
-
-heading+=((keys.q?1:0)-(keys.d?1:0))*dt*1.3;
-rig.rotation.y=heading;
-
-let v=((keys.z?1:0)-(keys.s?1:0))*dt*4;
-
-rig.position.x-=Math.sin(heading)*v;
-rig.position.z-=Math.cos(heading)*v;
-
-rig.position.x=T.MathUtils.clamp(rig.position.x,-20,20);
-rig.position.z=T.MathUtils.clamp(rig.position.z,-35,35);
-
-swing+=((keys.a?1:0)-(keys.e?1:0))*dt;
-turret.rotation.y=swing;
-
-a=T.MathUtils.clamp(
-a+((keys.r?1:0)-(keys.f?1:0))*dt,-.15,1.15
-);
-
-b=T.MathUtils.clamp(
-b+((keys.t?1:0)-(keys.g?1:0))*dt,-1.7,.2
-);
-
-boom.rotation.x=a;
-stick.rotation.x=b;
-bucket.rotation.x=-.25;
-
-scene.updateMatrixWorld(true);
-bucket.getWorldPosition(tip);
-
-if(keys[' ']&&load<5){
-
-let dug=0;
-
-for(let c of cells){
-
-if(
-Math.hypot(c.x-tip.x,c.z-tip.z)<1.25
-&&tip.y<c.h+1.2
-&&tip.y>-.6
-&&c.h>0
-){
-
-let d=Math.min(c.h,dt*1.7,5-load);
-
-c.h-=d;
-load+=d;
-removed+=d;
-dug+=d;
-
-c.o.scale.y=Math.max(
-.001,c.h/c.o.geometry.parameters.height
-);
-
-c.o.position.y=c.h/2+.04;
-}
-}
-
-msg.textContent=dug
-?'Escavando…'
-:'Aproxime e abaixe a caçamba.';
-
-}else if(keys[' ']&&load>=4.99){
-
-msg.textContent='Caçamba cheia. Descarregue fora da estrada.';
-
-}
-
-if(keys.x&&load>0){
-
-if(
-Math.abs(tip.x+9)<4
-&&Math.abs(tip.z-8)<5
-){
-
-disposed+=load;
-load=0;
-
-pile.scale.y=1+disposed*5;
-pile.position.y=.06+disposed*.025;
-
-msg.textContent='Terra depositada.';
-
-}else{
-
-msg.textContent='Descarregue na área bege à esquerda.';
-
-}
-}
-
-cargo.visible=load>.05;
-
-bar.value=100*disposed/total;
-
-stats.textContent=
-`Estrada: ${Math.floor(100*removed/total)}% limpa · Caçamba: ${Math.round(load/5*100)}% · Depósito: ${Math.floor(100*disposed/total)}%`;
-
-if(!done&&disposed/total>.9){
-
-done=true;
-
-objective.textContent=
-'Missão concluída — acesso de emergência restabelecido!';
-
-msg.textContent='Vale Verde agradece.';
-
-}
-
-let offset=new T.Vector3(8,7,11)
-.applyAxisAngle(new T.Vector3(0,1,0),heading);
-
-camera.position.lerp(
-rig.position.clone().add(offset),.07
-);
-
-camera.lookAt(rig.position.x,1,rig.position.z-2);
-
-r.render(scene,camera);
-
-}
-
-requestAnimationFrame(loop);
-
-onresize=()=>{
-camera.aspect=innerWidth/innerHeight;
-camera.updateProjectionMatrix();
-r.setSize(innerWidth,innerHeight);
+    orbitYaw = heading + .65;
+    orbitPitch = .48;
+    orbitDistance = 13;
 };
 
-</script>
-</html>
+ui('pauseGame').onclick = () => {
+
+    paused = !paused;
+
+    Object.keys(keys).forEach(key => {
+        keys[key] = false;
+    });
+
+    ui('pauseGame').textContent = paused ? '▶' : 'Ⅱ';
+
+    ui('gameMessage').textContent =
+        paused ? 'JOGO PAUSADO' : '';
+};
+
+// ==========================================
+// GESTOS DE CÂMERA
+// ==========================================
+
+const canvas = r.domElement;
+const pointers = new Map();
+
+let previousPinch = 0;
+
+canvas.addEventListener('pointerdown', event => {
+
+    canvas.setPointerCapture(event.pointerId);
+
+    pointers.set(event.pointerId, {
+        x: event.clientX,
+        y: event.clientY
+    });
+
+    previousPinch = 0;
+});
+
+canvas.addEventListener('pointermove', event => {
+
+    if (!pointers.has(event.pointerId)) return;
+
+    const previous = pointers.get(event.pointerId);
+
+    const dx = event.clientX - previous.x;
+    const dy = event.clientY - previous.y;
+
+    pointers.set(event.pointerId, {
+        x: event.clientX,
+        y: event.clientY
+    });
+
+    if (pointers.size === 1) {
+
+        if (cameraMode !== 0) {
+            cameraMode = 0;
+            ui('cameraName').textContent = cameraModes[0];
+        }
+
+        orbitYaw -= dx * .008;
+
+        orbitPitch = T.MathUtils.clamp(
+            orbitPitch + dy * .006,
+            .08,
+            1.45
+        );
+
+    } else if (pointers.size === 2) {
+
+        const points = [...pointers.values()];
+
+        const distance = Math.hypot(
+            points[0].x - points[1].x,
+            points[0].y - points[1].y
+        );
+
+        if (previousPinch > 0) {
+
+            orbitDistance = T.MathUtils.clamp(
+                orbitDistance * previousPinch / distance,
+                4,
+                35
+            );
+        }
+
+        previousPinch = distance;
+    }
+});
+
+function releasePointer(event) {
+
+    pointers.delete(event.pointerId);
+    previousPinch = 0;
+}
+
+canvas.addEventListener('pointerup', releasePointer);
+canvas.addEventListener('pointercancel', releasePointer);
+canvas.addEventListener('lostpointercapture', releasePointer);
+
+canvas.addEventListener('wheel', event => {
+
+    event.preventDefault();
+
+    orbitDistance = T.MathUtils.clamp(
+        orbitDistance + event.deltaY * .015,
+        4,
+        35
+    );
+
+}, { passive: false });
+
+// ==========================================
+// POSICIONAMENTO DAS CÂMERAS
+// ==========================================
+
+const desiredCamera = new T.Vector3();
+const cameraTarget = new T.Vector3();
+
+function updateCamera() {
+
+    cameraTarget.copy(rig.position);
+    cameraTarget.y += 1.2;
+
+    if (cameraMode === 0) {
+
+        const horizontal =
+            Math.cos(orbitPitch) * orbitDistance;
+
+        desiredCamera.set(
+            cameraTarget.x + Math.sin(orbitYaw) * horizontal,
+            cameraTarget.y + Math.sin(orbitPitch) * orbitDistance,
+            cameraTarget.z + Math.cos(orbitYaw) * horizontal
+        );
+
+    } else if (cameraMode === 1) {
+
+        const follow = new T.Vector3(
+            0, orbitDistance * .45, orbitDistance
+        );
+
+        follow.applyAxisAngle(
+            new T.Vector3(0,1,0),
+            heading
+        );
+
+        desiredCamera.copy(rig.position).add(follow);
+
+    } else if (cameraMode === 2) {
+
+        turret.updateWorldMatrix(true, false);
+
+        desiredCamera.copy(
+            turret.localToWorld(
+                new T.Vector3(-.55, 1.65, -.65)
+            )
+        );
+
+        cameraTarget.copy(
+            turret.localToWorld(
+                new T.Vector3(-.55, 1.4, -10)
+            )
+        );
+
+    } else {
+
+        desiredCamera.set(
+            rig.position.x,
+            orbitDistance + 8,
+            rig.position.z + .1
+        );
+    }
+
+    camera.position.copy(desiredCamera);
+    camera.lookAt(cameraTarget);
+}
+
+// ==========================================
+// ATUALIZAÇÃO DA HUD E RENDERIZAÇÃO
+// ==========================================
+
+const originalRender = r.render.bind(r);
+
+r.render = function(currentScene, currentCamera) {
+
+    if (paused) {
+        Object.keys(keys).forEach(key => {
+            keys[key] = false;
+        });
+    }
+
+    updateCamera();
+
+    const missionProgress = Math.min(
+        100,
+        Math.floor(100 * disposed / total)
+    );
+
+    const bucketProgress = Math.min(
+        100,
+        Math.round(load / 5 * 100)
+    );
+
+    ui('missionFill').style.width =
+        missionProgress + '%';
+
+    ui('missionPercent').textContent =
+        missionProgress + '% concluído';
+
+    ui('bucketFill').style.width =
+        bucketProgress + '%';
+
+    ui('bucketPercent').textContent =
+        bucketProgress + '%';
+
+    ui('bucketFill').style.background =
+        bucketProgress >= 100 ? '#ef7955' : '#efb54a';
+
+    ui('gameMessage').textContent =
+        paused ? 'JOGO PAUSADO' : msg.textContent;
+
+    if (done) {
+        ui('missionTitle').textContent = 'Missão concluída';
+        ui('missionFill').style.background = '#7cc88a';
+    }
+
+    originalRender(currentScene, currentCamera);
+};
+
+document.title = 'Reconstrução v0.2.0 — Operação Aurora';
+
+// ==========================================
+// FIM DO UPDATE v0.2.0
+// ==========================================
