@@ -1,942 +1,2023 @@
 
-<!doctype html>
+
+<!DOCTYPE html>
+
 <html lang="pt-BR">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Reconstrução — Operação Aurora</title>
+
+<head>
+
+<meta charset="UTF-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+
+<title>RECONSTRUÇÃO v0.2.0 — Operação Aurora</title>
+
 <style>
-*{box-sizing:border-box}
-body{margin:0;background:#182322;color:white;font:15px system-ui;overflow:hidden}
-canvas{display:block}
-#hud{position:absolute;top:20px;left:20px;background:#172421df;padding:18px;border-left:4px solid #efb54a;border-radius:8px;max-width:340px}
-h1{font-size:20px;margin:0 0 8px}
-small{color:#b7c6c0}
-progress{width:100%;accent-color:#efb54a}
-#bottom{position:absolute;bottom:15px;left:50%;transform:translateX(-50%);display:flex;gap:7px;flex-wrap:wrap;justify-content:center;width:95%}
-button{background:#253a35e8;color:white;border:1px solid #82968b;border-radius:8px;padding:12px;touch-action:none;font-weight:bold}
-#msg{color:#ffd477;margin-top:8px}
-#intro{position:absolute;inset:0;display:grid;place-items:center;background:#10201bcc;z-index:5}
-article{max-width:480px;padding:32px;background:#24362f;border-radius:16px}
-article button{background:#b47b25}
-</style>
 
-<div id="hud">
-<small>OPERAÇÃO AURORA / CAPÍTULO 01</small>
-<h1>Estrada da Serra</h1>
-<div id="objective">Remova o deslizamento e libere a estrada.</div>
-<progress id="bar" value="0" max="100"></progress>
-<div id="stats"></div>
-<div id="msg"></div>
-</div>
+* {
 
-<div id="bottom"></div>
+    box-sizing: border-box;
 
-<div id="intro">
-<article>
-<small>SIMULADOR DE RECONSTRUÇÃO</small>
-<h1>RECONSTRUÇÃO</h1>
-<p>Uma tempestade isolou a comunidade de Vale Verde. A equipe de emergência precisa atravessar a estrada. Você é o primeiro operador a chegar.</p>
-<p>Dirija até a terra, abaixe o braço, escave e descarregue fora da estrada. Use os controles na tela ou o teclado AZERTY.</p>
-<button onclick="this.closest('#intro').remove()">Iniciar operação</button>
-</article>
-</div>
-
-<script type="module">
-import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
-
-const scene=new T.Scene();
-scene.background=new T.Color(0xa9c7cc);
-scene.fog=new T.FogExp2(0xa9c7cc,.012);
-
-const camera=new T.PerspectiveCamera(55,innerWidth/innerHeight,.1,250);
-const r=new T.WebGLRenderer({antialias:true});
-r.setSize(innerWidth,innerHeight);
-r.setPixelRatio(Math.min(devicePixelRatio,2));
-r.shadowMap.enabled=true;
-r.shadowMap.type=T.PCFSoftShadowMap;
-document.body.prepend(r.domElement);
-
-scene.add(new T.HemisphereLight(0xfff4db,0x58664b,2));
-const sun=new T.DirectionalLight(0xffe4b2,3);
-sun.position.set(-25,45,20);
-sun.castShadow=true;
-sun.shadow.mapSize.set(2048,2048);
-Object.assign(sun.shadow.camera,{
-left:-45,right:45,top:45,bottom:-45
-});
-scene.add(sun);
-
-const mat=c=>new T.MeshStandardMaterial({color:c,roughness:.9});
-const grass=mat(0x657e48);
-const asphalt=mat(0x4c5150);
-const yellow=mat(0xe4a72b);
-const dark=mat(0x282e2d);
-const soil=mat(0x90603b);
-const glass=mat(0x477783);
-
-function box(w,h,d,m,x,y,z,parent=scene){
-let o=new T.Mesh(new T.BoxGeometry(w,h,d),m);
-o.position.set(x,y,z);
-o.castShadow=o.receiveShadow=true;
-parent.add(o);
-return o;
-}
-
-box(110,.5,110,grass,0,-.3,0);
-box(9,.08,100,asphalt,0,0,0);
-
-for(let z=-48;z<50;z+=5)
-box(.12,.02,2,mat(0xe8dfb9),0,.06,z);
-
-let seed=42;
-function rand(){
-seed=(seed*1664525+1013904223)>>>0;
-return seed/4294967296;
-}
-
-for(let i=0;i<35;i++){
-let x=12+rand()*32,z=-45+rand()*90;
-let hill=new T.Mesh(
-new T.DodecahedronGeometry(5+rand()*8,1),grass
-);
-hill.position.set(x,0,z);
-hill.scale.y=.6+rand();
-hill.castShadow=true;
-hill.receiveShadow=true;
-scene.add(hill);
-}
-
-for(let i=0;i<85;i++){
-let x=(rand()<.5?-1:1)*(8+rand()*40);
-let z=rand()*95-47;
-if(x>0&&x<17&&Math.abs(z)<12)continue;
-box(.35,2.5,.35,soil,x,1.25,z);
-let tree=new T.Mesh(
-new T.ConeGeometry(1.6+rand(),4+rand()*2,7),
-mat(0x365c38)
-);
-tree.position.set(x,4,z);
-tree.castShadow=true;
-scene.add(tree);
-}
-
-const cells=[];
-const n=18;
-
-for(let i=0;i<n;i++){
-for(let j=0;j<14;j++){
-let x=-4.25+i*.5,z=-3.5+j*.5;
-let h=Math.max(0,
-3.2*(1-Math.abs(z)/4.2)*
-(.55+.45*(x+4.5)/9)+rand()*.35
-);
-let o=box(.51,h,.51,
-mat(new T.Color().setHSL(
-.075+rand()*.025,.35,.29+rand()*.12
-)),x,h/2+.04,z);
-cells.push({x,z,h,o});
-}
-}
-
-const total=cells.reduce((s,c)=>s+c.h,0);
-let removed=0,load=0,disposed=0;
-
-const rig=new T.Group();
-scene.add(rig);
-rig.position.set(0,0,12);
-
-for(let x of [-1,1]){
-box(.65,.65,3.1,dark,x,.4,0,rig);
-for(let j=0;j<12;j++)
-box(.72,.08,.13,mat(0x525956),
-x,.76,-1.45+j*.26,rig);
-}
-
-box(2.1,.45,2.5,yellow,0,.95,0,rig);
-
-const turret=new T.Group();
-rig.add(turret);
-turret.position.y=1.2;
-
-box(2.1,.8,2.1,yellow,0,.4,.2,turret);
-box(.9,1.25,1.25,glass,-.55,1.35,.05,turret);
-box(1,.12,1.4,yellow,-.55,2,.05,turret);
-box(1.6,.65,.65,yellow,0,.65,1.3,turret);
-
-const boom=new T.Group();
-turret.add(boom);
-boom.position.set(.45,.65,-.8);
-box(.38,.42,2.8,yellow,0,0,-1.4,boom);
-
-const stick=new T.Group();
-boom.add(stick);
-stick.position.z=-2.8;
-box(.3,.33,2.1,yellow,0,0,-1.05,stick);
-
-const bucket=new T.Group();
-stick.add(bucket);
-bucket.position.z=-2.1;
-
-box(.95,.18,.85,dark,0,-.25,-.2,bucket);
-box(.95,.65,.16,dark,0,.02,.2,bucket);
-
-for(let x of [-.42,.42])
-box(.12,.55,.85,dark,x,0,-.2,bucket);
-
-for(let i=0;i<4;i++)
-box(.12,.12,.25,dark,-.36+i*.24,-.25,-.7,bucket);
-
-const cargo=box(.7,.35,.6,soil,0,0,-.2,bucket);
-cargo.visible=false;
-
-let heading=0,swing=0,a=.55,b=-1.0;
-const keys={};
-
-const buttons=[
-['Z','Avançar'],
-['S','Ré'],
-['Q','Esq.'],
-['D','Dir.'],
-['A','Girar E'],
-['E','Girar D'],
-['R','Braço ↑'],
-['F','Braço ↓'],
-['T','Caçamba ↑'],
-['G','Caçamba ↓'],
-[' ','Escavar'],
-['X','Descarregar']
-];
-
-for(const [k,l] of buttons){
-let el=document.createElement('button');
-el.textContent=l+' '+(k===' '?'␣':k);
-el.onpointerdown=e=>{
-el.setPointerCapture(e.pointerId);
-keys[k.toLowerCase()]=true;
-};
-el.onpointerup=el.onpointercancel=()=>{
-keys[k.toLowerCase()]=false;
-};
-bottom.append(el);
-}
-
-onkeydown=e=>{
-keys[e.key.toLowerCase()]=true;
-if(e.key===' ')e.preventDefault();
-};
-
-onkeyup=e=>keys[e.key.toLowerCase()]=false;
-onblur=()=>Object.keys(keys).forEach(k=>keys[k]=false);
-
-const dump=box(6,.05,8,mat(0xb5a16e),-9,.03,8);
-let pile=box(4,.01,5,soil,-9,.06,8);
-const tip=new T.Vector3();
-
-let last=0,done=false;
-
-function loop(ms){
-
-requestAnimationFrame(loop);
-
-let dt=Math.min((ms-last)/1000,.05)||.016;
-last=ms;
-
-heading+=((keys.q?1:0)-(keys.d?1:0))*dt*1.3;
-rig.rotation.y=heading;
-
-let v=((keys.z?1:0)-(keys.s?1:0))*dt*4;
-
-rig.position.x-=Math.sin(heading)*v;
-rig.position.z-=Math.cos(heading)*v;
-
-rig.position.x=T.MathUtils.clamp(rig.position.x,-20,20);
-rig.position.z=T.MathUtils.clamp(rig.position.z,-35,35);
-
-swing+=((keys.a?1:0)-(keys.e?1:0))*dt;
-turret.rotation.y=swing;
-
-a=T.MathUtils.clamp(
-a+((keys.r?1:0)-(keys.f?1:0))*dt,-.15,1.15
-);
-
-b=T.MathUtils.clamp(
-b+((keys.t?1:0)-(keys.g?1:0))*dt,-1.7,.2
-);
-
-boom.rotation.x=a;
-stick.rotation.x=b;
-bucket.rotation.x=-.25;
-
-scene.updateMatrixWorld(true);
-bucket.getWorldPosition(tip);
-
-if(keys[' ']&&load<5){
-
-let dug=0;
-
-for(let c of cells){
-
-if(
-Math.hypot(c.x-tip.x,c.z-tip.z)<1.25
-&&tip.y<c.h+1.2
-&&tip.y>-.6
-&&c.h>0
-){
-
-let d=Math.min(c.h,dt*1.7,5-load);
-
-c.h-=d;
-load+=d;
-removed+=d;
-dug+=d;
-
-c.o.scale.y=Math.max(
-.001,c.h/c.o.geometry.parameters.height
-);
-
-c.o.position.y=c.h/2+.04;
-}
-}
-
-msg.textContent=dug
-?'Escavando…'
-:'Aproxime e abaixe a caçamba.';
-
-}else if(keys[' ']&&load>=4.99){
-
-msg.textContent='Caçamba cheia. Descarregue fora da estrada.';
+    -webkit-tap-highlight-color: transparent;
 
 }
 
-if(keys.x&&load>0){
-
-if(
-Math.abs(tip.x+9)<4
-&&Math.abs(tip.z-8)<5
-){
-
-disposed+=load;
-load=0;
-
-pile.scale.y=1+disposed*5;
-pile.position.y=.06+disposed*.025;
-
-msg.textContent='Terra depositada.';
-
-}else{
-
-msg.textContent='Descarregue na área bege à esquerda.';
-
-}
-}
-
-cargo.visible=load>.05;
-
-bar.value=100*disposed/total;
-
-stats.textContent=
-`Estrada: ${Math.floor(100*removed/total)}% limpa · Caçamba: ${Math.round(load/5*100)}% · Depósito: ${Math.floor(100*disposed/total)}%`;
-
-if(!done&&disposed/total>.9){
-
-done=true;
-
-objective.textContent=
-'Missão concluída — acesso de emergência restabelecido!';
-
-msg.textContent='Vale Verde agradece.';
-
-}
-
-let offset=new T.Vector3(8,7,11)
-.applyAxisAngle(new T.Vector3(0,1,0),heading);
-
-camera.position.lerp(
-rig.position.clone().add(offset),.07
-);
-
-camera.lookAt(rig.position.x,1,rig.position.z-2);
-
-r.render(scene,camera);
-
-}
-
-requestAnimationFrame(loop);
-
-onresize=()=>{
-camera.aspect=innerWidth/innerHeight;
-camera.updateProjectionMatrix();
-r.setSize(innerWidth,innerHeight);
-};
-
-</script>
-</html>
-
-// ==========================================
-// RECONSTRUÇÃO — UPDATE v0.2.0
-// HUD MOBILE + SISTEMA DE CÂMERAS
-// ==========================================
-
-const oldHUD = document.getElementById('hud');
-const oldBottom = document.getElementById('bottom');
-
-oldHUD.style.display = 'none';
-oldBottom.style.display = 'none';
-
-const uiStyle = document.createElement('style');
-
-uiStyle.textContent = `
 :root {
-    --panel: rgba(15, 23, 24, .78);
+
+    --panel: rgba(17, 26, 24, .78);
+
     --accent: #efb54a;
+
+    --safe-left: max(16px, env(safe-area-inset-left));
+
+    --safe-right: max(16px, env(safe-area-inset-right));
+
+    --safe-bottom: max(12px, env(safe-area-inset-bottom));
+
+}
+
+html, body {
+
+    margin: 0;
+
+    width: 100%;
+
+    height: 100%;
+
+    overflow: hidden;
+
+    background: #182322;
+
+    color: white;
+
+    font-family: system-ui, sans-serif;
+
+    user-select: none;
+
+    -webkit-user-select: none;
+
+    overscroll-behavior: none;
+
+    touch-action: none;
+
 }
 
 canvas {
+
+    display: block;
+
     touch-action: none;
+
 }
 
-#newHUD {
+button {
+
+    color: white;
+
+    background: var(--panel);
+
+    border: 1px solid #ffffff30;
+
+    border-radius: 9px;
+
+    font: inherit;
+
+    font-size: 11px;
+
+    font-weight: 600;
+
+    padding: 10px 12px;
+
+    touch-action: none;
+
+    cursor: pointer;
+
+}
+
+button:active {
+
+    background: #b9852d;
+
+}
+
+#hud {
+
     position: fixed;
+
     inset: 0;
+
     pointer-events: none;
+
     z-index: 3;
-    font-family: system-ui, sans-serif;
-    user-select: none;
-    -webkit-user-select: none;
+
 }
 
-#newHUD button,
-#newHUD .joystick {
+#hud button,
+
+.joystick,
+
+#missionPanel {
+
     pointer-events: auto;
-    touch-action: none;
+
 }
 
 #missionPanel {
+
     position: absolute;
+
     top: max(12px, env(safe-area-inset-top));
-    left: max(12px, env(safe-area-inset-left));
-    width: 185px;
-    background: var(--panel);
+
+    left: var(--safe-left);
+
+    width: 170px;
+
     padding: 10px 12px;
+
     border-radius: 9px;
-    backdrop-filter: blur(8px);
+
+    background: var(--panel);
+
+    backdrop-filter: blur(6px);
+
 }
 
 #missionLabel {
-    color: var(--accent);
+
     font-size: 9px;
+
     font-weight: 800;
-    letter-spacing: 1.5px;
+
+    letter-spacing: 1.2px;
+
+    color: var(--accent);
+
 }
 
 #missionTitle {
+
     font-size: 13px;
+
     font-weight: 700;
-    margin: 3px 0 7px;
+
+    margin: 4px 0 8px;
+
 }
 
-#missionTrack,
-#bucketTrack {
-    background: rgba(255,255,255,.15);
+.track {
+
     height: 5px;
+
     border-radius: 5px;
+
+    background: #ffffff25;
+
     overflow: hidden;
+
 }
 
-#missionFill,
-#bucketFill {
-    background: var(--accent);
+.fill {
+
     height: 100%;
+
     width: 0%;
-    transition: width .15s;
+
+    background: var(--accent);
+
+    transition: width .12s;
+
 }
 
 #missionPercent {
-    font-size: 10px;
-    color: #ddd;
+
     margin-top: 5px;
+
+    font-size: 10px;
+
+    color: #ddd;
+
+}
+
+#missionToggle {
+
+    border: 0;
+
+    background: transparent;
+
+    padding: 5px 0 0;
+
+    font-size: 10px;
+
+    color: #cbd4ce;
+
 }
 
 #missionDetails {
+
     display: none;
+
     font-size: 11px;
-    line-height: 1.5;
-    color: #ddd;
+
+    line-height: 1.6;
+
     margin-top: 10px;
+
+    color: #ddd;
+
 }
 
 #cameraTools {
+
     position: absolute;
+
     top: max(12px, env(safe-area-inset-top));
-    right: max(12px, env(safe-area-inset-right));
+
+    right: var(--safe-right);
+
     display: flex;
-    gap: 6px;
-}
 
-#newHUD button {
-    background: var(--panel);
-    color: white;
-    border: 1px solid rgba(255,255,255,.18);
-    border-radius: 9px;
-    font-size: 11px;
-    padding: 10px;
-    backdrop-filter: blur(5px);
-}
+    gap: 5px;
 
-#newHUD button:active {
-    background: #b9852d;
 }
 
 #cameraName {
+
     position: absolute;
-    top: 62px;
-    right: 12px;
-    color: white;
+
+    top: calc(max(12px, env(safe-area-inset-top)) + 42px);
+
+    right: var(--safe-right);
+
+    padding: 5px 9px;
+
     font-size: 10px;
+
     background: var(--panel);
-    padding: 5px 10px;
+
     border-radius: 6px;
+
 }
 
 .joystick {
+
     position: absolute;
-    bottom: 30px;
+
+    bottom: calc(var(--safe-bottom) + 18px);
+
     width: 112px;
+
     height: 112px;
+
+    border: 1px solid #ffffff60;
+
     border-radius: 50%;
-    background: rgba(15,25,25,.25);
-    border: 1px solid rgba(255,255,255,.35);
+
+    background: #14231f40;
+
+    touch-action: none;
+
 }
 
 .joystick::before {
-    content: '';
+
+    content: "";
+
     position: absolute;
+
     inset: 15px;
-    border: 1px solid rgba(255,255,255,.12);
+
+    border: 1px solid #ffffff20;
+
     border-radius: 50%;
-}
 
-#driveJoystick {
-    left: max(24px, env(safe-area-inset-left));
-}
+    pointer-events: none;
 
-#armJoystick {
-    right: max(24px, env(safe-area-inset-right));
 }
 
 .joyKnob {
+
     position: absolute;
-    left: 50%;
+
     top: 50%;
+
+    left: 50%;
+
     width: 46px;
+
     height: 46px;
-    transform: translate(-50%,-50%);
+
+    transform: translate(-50%, -50%);
+
     border-radius: 50%;
-    background: rgba(220,230,225,.55);
-    border: 1px solid rgba(255,255,255,.6);
+
+    border: 1px solid #ffffff90;
+
+    background: #dce6df80;
+
     box-shadow: 0 3px 12px #0003;
+
+    pointer-events: none;
+
 }
 
 .joyLabel {
+
     position: absolute;
-    bottom: -19px;
+
+    bottom: -16px;
+
     width: 100%;
-    text-align: center;
+
     font-size: 9px;
+
     letter-spacing: 1px;
+
+    text-align: center;
+
     text-shadow: 0 1px 3px black;
+
+    pointer-events: none;
+
+}
+
+#driveJoystick {
+
+    left: var(--safe-left);
+
+}
+
+#armJoystick {
+
+    right: var(--safe-right);
+
 }
 
 #rotationControls {
+
     position: absolute;
-    right: 148px;
-    bottom: 32px;
+
+    right: calc(var(--safe-right) + 126px);
+
+    bottom: calc(var(--safe-bottom) + 20px);
+
     display: flex;
+
     flex-direction: column;
-    gap: 7px;
+
+    gap: 6px;
+
 }
 
 #rotationControls button {
+
     width: 42px;
+
     height: 42px;
-    font-size: 23px;
+
     padding: 0;
+
+    font-size: 24px;
+
 }
 
 #actionControls {
+
     position: absolute;
-    left: 148px;
-    bottom: 32px;
+
+    left: calc(var(--safe-left) + 126px);
+
+    bottom: calc(var(--safe-bottom) + 20px);
+
     display: flex;
+
     flex-direction: column;
-    gap: 7px;
+
+    gap: 6px;
+
 }
 
 #actionControls button {
-    min-width: 70px;
+
+    min-width: 76px;
+
     height: 42px;
+
     font-size: 10px;
+
 }
 
 #digButton {
-    color: #ffd477 !important;
+
+    color: #ffd477;
+
 }
 
 #bucketPanel {
+
     position: absolute;
-    bottom: 12px;
+
+    bottom: var(--safe-bottom);
+
     left: 50%;
+
     transform: translateX(-50%);
+
     width: 120px;
-    background: var(--panel);
-    border-radius: 8px;
+
     padding: 8px 10px;
+
+    border-radius: 8px;
+
+    background: var(--panel);
+
 }
 
 #bucketLabel {
+
     display: flex;
+
     justify-content: space-between;
+
     font-size: 9px;
+
     margin-bottom: 5px;
+
 }
 
 #gameMessage {
+
     position: absolute;
-    bottom: 65px;
+
+    bottom: calc(var(--safe-bottom) + 48px);
+
     left: 50%;
+
     transform: translateX(-50%);
-    max-width: 200px;
+
+    width: 180px;
+
     text-align: center;
+
     font-size: 11px;
-    text-shadow: 0 2px 4px black;
+
     color: #ffe2a0;
+
+    text-shadow: 0 2px 4px black;
+
+}
+
+#intro, #pauseOverlay {
+
+    position: fixed;
+
+    inset: 0;
+
+    display: grid;
+
+    place-items: center;
+
+    background: #10201bc9;
+
+    z-index: 10;
+
+    padding: 20px;
+
+}
+
+#pauseOverlay {
+
+    display: none;
+
+}
+
+article {
+
+    width: min(460px, 100%);
+
+    max-height: 90dvh;
+
+    overflow: auto;
+
+    padding: 25px;
+
+    border: 1px solid #ffffff20;
+
+    border-radius: 14px;
+
+    background: #24362f;
+
+    box-shadow: 0 12px 50px #0005;
+
+}
+
+article small {
+
+    color: var(--accent);
+
+    font-size: 10px;
+
+    letter-spacing: 2px;
+
+}
+
+article h1 {
+
+    font-size: 26px;
+
+    margin: 8px 0;
+
+}
+
+article p {
+
+    font-size: 13px;
+
+    line-height: 1.6;
+
+    color: #d2ded6;
+
+}
+
+article button {
+
+    background: #b47b25;
+
+    padding: 12px 20px;
+
+}
+
+#version {
+
+    margin-top: 12px;
+
+    color: #9caca2;
+
+    font-size: 10px;
+
 }
 
 #rotateWarning {
+
     display: none;
+
     position: absolute;
+
     top: 50%;
+
     left: 50%;
-    transform: translate(-50%,-50%);
-    background: var(--panel);
-    padding: 15px;
-    border-radius: 10px;
+
+    transform: translate(-50%, -50%);
+
+    width: 200px;
+
     text-align: center;
+
+    padding: 14px;
+
+    border-radius: 10px;
+
+    background: var(--panel);
+
     font-size: 12px;
+
 }
 
-@media (orientation: portrait) {
-    #rotateWarning {
-        display: block;
-    }
-}
+@media (max-height: 450px) {
 
-@media (max-height: 420px) {
     .joystick {
+
         width: 92px;
+
         height: 92px;
-        bottom: 25px;
+
     }
 
     .joyKnob {
+
         width: 38px;
+
         height: 38px;
+
     }
 
     #rotationControls {
-        right: 125px;
-        bottom: 25px;
+
+        right: calc(var(--safe-right) + 104px);
+
     }
 
     #actionControls {
-        left: 125px;
-        bottom: 25px;
+
+        left: calc(var(--safe-left) + 104px);
+
     }
+
+    #rotationControls button,
+
+    #actionControls button {
+
+        height: 35px;
+
+    }
+
+    article {
+
+        padding: 18px;
+
+    }
+
+    article h1 {
+
+        font-size: 22px;
+
+    }
+
 }
-`;
 
-document.head.appendChild(uiStyle);
+@media (orientation: portrait) {
+
+    #rotateWarning {
+
+        display: block;
+
+    }
+
+    #rotationControls {
+
+        right: var(--safe-right);
+
+        bottom: 150px;
+
+        flex-direction: row;
+
+    }
+
+    #actionControls {
+
+        left: var(--safe-left);
+
+        bottom: 150px;
+
+        flex-direction: row;
+
+    }
+
+    #bucketPanel {
+
+        width: 100px;
+
+    }
+
+    #gameMessage {
+
+        bottom: 210px;
+
+    }
+
+    #missionPanel {
+
+        width: 145px;
+
+    }
+
+}
+
+</style>
+
+</head>
+
+<body>
+
+<div id="hud">
+
+    <div id="missionPanel">
+
+        <div id="missionLabel">
+
+            OPERAÇÃO AURORA · 01
+
+        </div>
+
+        <div id="missionTitle">
+
+            Estrada da Serra
+
+        </div>
+
+        <div class="track">
+
+            <div class="fill" id="missionFill"></div>
+
+        </div>
+
+        <div id="missionPercent">0% concluído</div>
+
+        <button id="missionToggle">Detalhes ▾</button>
+
+        <div id="missionDetails">
+
+            Remova o deslizamento e transporte a terra
+
+            até a área bege de depósito.
+
+            <br><br>
+
+            Joystick esquerdo: condução.
+
+            <br>
+
+            Joystick direito: braço hidráulico.
+
+            <br>
+
+            Setas curvas: rotação da cabine.
+
+            <br><br>
+
+            Arraste o cenário para girar a câmera.
+
+            Use dois dedos para ajustar o zoom.
+
+        </div>
+
+    </div>
+
+    <div id="cameraTools">
+
+        <button id="cameraSwitch">◉ Câmera</button>
+
+        <button id="cameraReset">↻</button>
+
+        <button id="pauseGame">Ⅱ</button>
+
+    </div>
+
+    <div id="cameraName">Câmera livre</div>
+
+    <div id="driveJoystick" class="joystick">
+
+        <div class="joyKnob"></div>
+
+        <div class="joyLabel">CONDUÇÃO</div>
+
+    </div>
+
+    <div id="armJoystick" class="joystick">
+
+        <div class="joyKnob"></div>
+
+        <div class="joyLabel">HIDRÁULICA</div>
+
+    </div>
+
+    <div id="rotationControls">
+
+        <button id="rotateLeft">↶</button>
+
+        <button id="rotateRight">↷</button>
+
+    </div>
+
+    <div id="actionControls">
+
+        <button id="digButton">ESCAVAR</button>
+
+        <button id="dumpButton">DESCARGA</button>
+
+    </div>
+
+    <div id="bucketPanel">
+
+        <div id="bucketLabel">
+
+            <span>CAÇAMBA</span>
+
+            <span id="bucketPercent">0%</span>
+
+        </div>
+
+        <div class="track">
+
+            <div class="fill" id="bucketFill"></div>
+
+        </div>
+
+    </div>
+
+    <div id="gameMessage"></div>
+
+    <div id="rotateWarning">
+
+        Gire o celular para a horizontal para uma
+
+        melhor experiência.
+
+    </div>
+
+</div>
+
+<div id="intro">
+
+    <article>
+
+        <small>SIMULADOR DE RECONSTRUÇÃO</small>
+
+        <h1>RECONSTRUÇÃO</h1>
+
+        <p>OPERAÇÃO AURORA — CAPÍTULO 01</p>
+
+        <p>
+
+            Uma tempestade isolou a comunidade de Vale Verde.
+
+            A equipe de emergência precisa atravessar a estrada.
+
+            Você é o primeiro operador a chegar.
+
+        </p>
+
+        <p>
+
+            Remova o deslizamento utilizando a escavadeira
+
+            e restabeleça o acesso à comunidade.
+
+        </p>
+
+        <button id="startGame">Iniciar operação</button>
+
+        <div id="version">PROTÓTIPO · VERSÃO 0.2.0</div>
+
+    </article>
+
+</div>
+
+<div id="pauseOverlay">
+
+    <article>
+
+        <small>OPERAÇÃO AURORA</small>
+
+        <h1>Jogo pausado</h1>
+
+        <p>A operação está temporariamente suspensa.</p>
+
+        <button id="resumeGame">Continuar operação</button>
+
+    </article>
+
+</div>
+
+<script type="module">
+
+import * as T from
+
+'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
 
 // ==========================================
-// NOVA INTERFACE
+
+// CONFIGURAÇÕES
+
 // ==========================================
-
-const newHUD = document.createElement('div');
-newHUD.id = 'newHUD';
-
-newHUD.innerHTML = `
-<div id="missionPanel">
-    <div id="missionLabel">OPERAÇÃO AURORA · 01</div>
-    <div id="missionTitle">Estrada da Serra</div>
-
-    <div id="missionTrack">
-        <div id="missionFill"></div>
-    </div>
-
-    <div id="missionPercent">0% concluído</div>
-
-    <button id="missionToggle"
-        style="padding:4px 0;border:0;background:none">
-        Detalhes ▾
-    </button>
-
-    <div id="missionDetails">
-        Remova a terra da estrada e transporte
-        até a área bege de depósito.
-        <br><br>
-        Joystick esquerdo: condução.
-        <br>
-        Joystick direito: braço hidráulico.
-        <br>
-        Setas curvas: rotação da cabine.
-        <br>
-        Arraste o cenário para girar a câmera.
-        <br>
-        Use dois dedos para ajustar o zoom.
-    </div>
-</div>
-
-<div id="cameraTools">
-    <button id="cameraSwitch">◉ Câmera</button>
-    <button id="cameraReset">↻</button>
-    <button id="pauseGame">Ⅱ</button>
-</div>
-
-<div id="cameraName">Câmera livre</div>
-
-<div id="driveJoystick" class="joystick">
-    <div class="joyKnob"></div>
-    <div class="joyLabel">CONDUÇÃO</div>
-</div>
-
-<div id="armJoystick" class="joystick">
-    <div class="joyKnob"></div>
-    <div class="joyLabel">HIDRÁULICA</div>
-</div>
-
-<div id="rotationControls">
-    <button id="rotateLeft">↶</button>
-    <button id="rotateRight">↷</button>
-</div>
-
-<div id="actionControls">
-    <button id="digButton">ESCAVAR</button>
-    <button id="dumpButton">DESCARGA</button>
-</div>
-
-<div id="bucketPanel">
-    <div id="bucketLabel">
-        <span>CAÇAMBA</span>
-        <span id="bucketPercent">0%</span>
-    </div>
-
-    <div id="bucketTrack">
-        <div id="bucketFill"></div>
-    </div>
-</div>
-
-<div id="gameMessage"></div>
-
-<div id="rotateWarning">
-    Gire o celular para a horizontal.
-</div>
-`;
-
-document.body.appendChild(newHUD);
 
 const ui = id => document.getElementById(id);
 
-ui('missionToggle').onclick = () => {
-    const details = ui('missionDetails');
-    const open = details.style.display === 'block';
+const clamp = T.MathUtils.clamp;
 
-    details.style.display = open ? 'none' : 'block';
+const CAPACITY = 5;
 
-    ui('missionToggle').textContent =
-        open ? 'Detalhes ▾' : 'Detalhes ▴';
+const DRIVE_SPEED = 4;
+
+const TURN_SPEED = 1.3;
+
+const DIG_SPEED = 1.7;
+
+let started = false;
+
+let paused = false;
+
+let done = false;
+
+let removed = 0;
+
+let load = 0;
+
+let disposed = 0;
+
+let message = '';
+
+let messageTime = 0;
+
+function notify(text, duration = 2.5) {
+
+    message = text;
+
+    messageTime = duration;
+
+}
+
+// ==========================================
+
+// MOTOR GRÁFICO
+
+// ==========================================
+
+const scene = new T.Scene();
+
+scene.background = new T.Color(0xa9c7cc);
+
+scene.fog = new T.FogExp2(0xa9c7cc, .012);
+
+const camera = new T.PerspectiveCamera(
+
+    55,
+
+    innerWidth / innerHeight,
+
+    .08,
+
+    250
+
+);
+
+const renderer = new T.WebGLRenderer({
+
+    antialias: true,
+
+    powerPreference: 'high-performance'
+
+});
+
+renderer.setPixelRatio(
+
+    Math.min(devicePixelRatio, 1.75)
+
+);
+
+renderer.setSize(innerWidth, innerHeight);
+
+renderer.shadowMap.enabled = true;
+
+renderer.shadowMap.type = T.PCFSoftShadowMap;
+
+document.body.prepend(renderer.domElement);
+
+// ==========================================
+
+// ILUMINAÇÃO
+
+// ==========================================
+
+scene.add(
+
+    new T.HemisphereLight(
+
+        0xfff4db,
+
+        0x58664b,
+
+        2
+
+    )
+
+);
+
+const sun = new T.DirectionalLight(
+
+    0xffe4b2,
+
+    3
+
+);
+
+sun.position.set(-25, 45, 20);
+
+sun.castShadow = true;
+
+sun.shadow.mapSize.set(1024, 1024);
+
+Object.assign(sun.shadow.camera, {
+
+    left: -45,
+
+    right: 45,
+
+    top: 45,
+
+    bottom: -45,
+
+    near: 1,
+
+    far: 120
+
+});
+
+sun.shadow.bias = -.0005;
+
+scene.add(sun);
+
+// ==========================================
+
+// MATERIAIS
+
+// ==========================================
+
+const mat = color => new T.MeshStandardMaterial({
+
+    color,
+
+    roughness: .9
+
+});
+
+const grass = mat(0x657e48);
+
+const asphalt = mat(0x4c5150);
+
+const yellow = mat(0xe4a72b);
+
+const dark = mat(0x282e2d);
+
+const soil = mat(0x90603b);
+
+const glass = mat(0x477783);
+
+const steel = mat(0x525956);
+
+const foliage = mat(0x365c38);
+
+const roadPaint = mat(0xe8dfb9);
+
+function box(w, h, d, material, x, y, z, parent = scene) {
+
+    const mesh = new T.Mesh(
+
+        new T.BoxGeometry(w, h, d),
+
+        material
+
+    );
+
+    mesh.position.set(x, y, z);
+
+    mesh.castShadow = true;
+
+    mesh.receiveShadow = true;
+
+    parent.add(mesh);
+
+    return mesh;
+
+}
+
+// ==========================================
+
+// TERRENO E ESTRADA
+
+// ==========================================
+
+box(110, .5, 110, grass, 0, -.3, 0);
+
+box(9, .08, 100, asphalt, 0, 0, 0);
+
+for (let z = -48; z < 50; z += 5) {
+
+    box(
+
+        .12, .02, 2,
+
+        roadPaint,
+
+        0, .06, z
+
+    );
+
+}
+
+// ==========================================
+
+// GERAÇÃO DO CENÁRIO
+
+// ==========================================
+
+let seed = 42;
+
+function rand() {
+
+    seed = (
+
+        seed * 1664525 + 1013904223
+
+    ) >>> 0;
+
+    return seed / 4294967296;
+
+}
+
+for (let i = 0; i < 35; i++) {
+
+    const x = 12 + rand() * 32;
+
+    const z = -45 + rand() * 90;
+
+    const hill = new T.Mesh(
+
+        new T.DodecahedronGeometry(
+
+            5 + rand() * 8,
+
+            1
+
+        ),
+
+        grass
+
+    );
+
+    hill.position.set(x, 0, z);
+
+    hill.scale.y = .6 + rand();
+
+    hill.castShadow = true;
+
+    hill.receiveShadow = true;
+
+    scene.add(hill);
+
+}
+
+for (let i = 0; i < 85; i++) {
+
+    const x = (
+
+        rand() < .5 ? -1 : 1
+
+    ) * (8 + rand() * 40);
+
+    const z = rand() * 95 - 47;
+
+    if (x > 0 && x < 17 && Math.abs(z) < 12)
+
+        continue;
+
+    if (x > -13 && x < -5 && z > 3 && z < 13)
+
+        continue;
+
+    box(.35, 2.5, .35, soil, x, 1.25, z);
+
+    const tree = new T.Mesh(
+
+        new T.ConeGeometry(
+
+            1.6 + rand(),
+
+            4 + rand() * 2,
+
+            7
+
+        ),
+
+        foliage
+
+    );
+
+    tree.position.set(x, 4, z);
+
+    tree.castShadow = true;
+
+    scene.add(tree);
+
+}
+
+// ==========================================
+
+// DESLIZAMENTO DE TERRA
+
+// ==========================================
+
+const cells = [];
+
+for (let i = 0; i < 18; i++) {
+
+    for (let j = 0; j < 14; j++) {
+
+        const x = -4.25 + i * .5;
+
+        const z = -3.5 + j * .5;
+
+        const h = Math.max(
+
+            0,
+
+            3.2 *
+
+            (1 - Math.abs(z) / 4.2) *
+
+            (.55 + .45 * (x + 4.5) / 9) +
+
+            rand() * .35
+
+        );
+
+        const material = mat(
+
+            new T.Color().setHSL(
+
+                .075 + rand() * .025,
+
+                .35,
+
+                .29 + rand() * .12
+
+            )
+
+        );
+
+        const mesh = box(
+
+            .51,
+
+            h,
+
+            .51,
+
+            material,
+
+            x,
+
+            h / 2 + .04,
+
+            z
+
+        );
+
+        cells.push({
+
+            x,
+
+            z,
+
+            h,
+
+            originalHeight: h,
+
+            mesh
+
+        });
+
+    }
+
+}
+
+const total = cells.reduce(
+
+    (sum, cell) => sum + cell.h,
+
+    0
+
+);
+
+// ==========================================
+
+// ÁREA DE DEPÓSITO
+
+// ==========================================
+
+box(
+
+    6, .05, 8,
+
+    mat(0xb5a16e),
+
+    -9, .03, 8
+
+);
+
+const pile = box(
+
+    4, .01, 5,
+
+    soil,
+
+    -9, .06, 8
+
+);
+
+for (const x of [-12, -6]) {
+
+    for (const z of [4, 12]) {
+
+        box(
+
+            .15, .65, .15,
+
+            yellow,
+
+            x, .32, z
+
+        );
+
+    }
+
+}
+
+// ==========================================
+
+// ESCAVADEIRA — CHASSI
+
+// ==========================================
+
+const rig = new T.Group();
+
+scene.add(rig);
+
+rig.position.set(0, 0, 12);
+
+for (const x of [-1, 1]) {
+
+    box(
+
+        .65, .65, 3.1,
+
+        dark,
+
+        x, .4, 0,
+
+        rig
+
+    );
+
+    for (let j = 0; j < 12; j++) {
+
+        box(
+
+            .72, .08, .13,
+
+            steel,
+
+            x, .76,
+
+            -1.45 + j * .26,
+
+            rig
+
+        );
+
+    }
+
+}
+
+box(
+
+    2.1, .45, 2.5,
+
+    yellow,
+
+    0, .95, 0,
+
+    rig
+
+);
+
+// ==========================================
+
+// TORRE E CABINE
+
+// ==========================================
+
+const turret = new T.Group();
+
+rig.add(turret);
+
+turret.position.y = 1.2;
+
+box(
+
+    2.1, .8, 2.1,
+
+    yellow,
+
+    0, .4, .2,
+
+    turret
+
+);
+
+const cabinGlass = box(
+
+    .9, 1.25, 1.25,
+
+    glass,
+
+    -.55, 1.35, .05,
+
+    turret
+
+);
+
+box(
+
+    1, .12, 1.4,
+
+    yellow,
+
+    -.55, 2, .05,
+
+    turret
+
+);
+
+box(
+
+    1.6, .65, .65,
+
+    yellow,
+
+    0, .65, 1.3,
+
+    turret
+
+);
+
+// ==========================================
+
+// BRAÇO HIDRÁULICO
+
+// ==========================================
+
+const boom = new T.Group();
+
+turret.add(boom);
+
+boom.position.set(.45, .65, -.8);
+
+box(
+
+    .38, .42, 2.8,
+
+    yellow,
+
+    0, 0, -1.4,
+
+    boom
+
+);
+
+const stick = new T.Group();
+
+boom.add(stick);
+
+stick.position.z = -2.8;
+
+box(
+
+    .3, .33, 2.1,
+
+    yellow,
+
+    0, 0, -1.05,
+
+    stick
+
+);
+
+// ==========================================
+
+// CAÇAMBA
+
+// ==========================================
+
+const bucket = new T.Group();
+
+stick.add(bucket);
+
+bucket.position.z = -2.1;
+
+box(
+
+    .95, .18, .85,
+
+    dark,
+
+    0, -.25, -.2,
+
+    bucket
+
+);
+
+box(
+
+    .95, .65, .16,
+
+    dark,
+
+    0, .02, .2,
+
+    bucket
+
+);
+
+for (const x of [-.42, .42]) {
+
+    box(
+
+        .12, .55, .85,
+
+        dark,
+
+        x, 0, -.2,
+
+        bucket
+
+    );
+
+}
+
+for (let i = 0; i < 4; i++) {
+
+    box(
+
+        .12, .12, .25,
+
+        dark,
+
+        -.36 + i * .24,
+
+        -.25, -.7,
+
+        bucket
+
+    );
+
+}
+
+const cargo = box(
+
+    .7, .35, .6,
+
+    soil,
+
+    0, 0, -.2,
+
+    bucket
+
+);
+
+cargo.visible = false;
+
+const tip = new T.Vector3();
+
+let heading = 0;
+
+let swing = 0;
+
+let boomAngle = .55;
+
+let stickAngle = -1;
+
+let bucketAngle = -.25;
+
+// ==========================================
+
+// SISTEMA DE CONTROLES
+
+// ==========================================
+
+const keys = {};
+
+const drive = {
+
+    x: 0,
+
+    y: 0
+
 };
 
-// ==========================================
-// JOYSTICKS MULTITOUCH
+const arm = {
+
+    x: 0,
+
+    y: 0
+
+};
+
+const actions = {
+
+    left: false,
+
+    right: false,
+
+    dig: false,
+
+    dump: false
+
+};
+
+const resetControls = [];
+
+function clearControls() {
+
+    Object.keys(keys).forEach(
+
+        key => keys[key] = false
+
+    );
+
+    drive.x = drive.y = 0;
+
+    arm.x = arm.y = 0;
+
+    Object.keys(actions).forEach(
+
+        key => actions[key] = false
+
+    );
+
+    resetControls.forEach(reset => reset());
+
+}
+
+window.addEventListener('keydown', event => {
+
+    const key = event.key.toLowerCase();
+
+    if (key === 'escape' && !event.repeat && started) {
+
+        setPause(!paused);
+
+        return;
+
+    }
+
+    if (key === 'c' && !event.repeat && started) {
+
+        switchCamera();
+
+        return;
+
+    }
+
+    if (!started || paused) return;
+
+    keys[key] = true;
+
+    if (key === ' ' || key.startsWith('arrow'))
+
+        event.preventDefault();
+
+});
+
+window.addEventListener('keyup', event => {
+
+    keys[event.key.toLowerCase()] = false;
+
+});
+
+window.addEventListener('blur', clearControls);
+
+document.addEventListener('visibilitychange', () => {
+
+    if (document.hidden) {
+
+        clearControls();
+
+        if (started) setPause(true);
+
+    }
+
+});
+
 // ==========================================
 
-function createJoystick(id, mapping) {
+// JOYSTICKS PROPORCIONAIS
+
+// ==========================================
+
+function createJoystick(id, output) {
 
     const element = ui(id);
+
     const knob = element.querySelector('.joyKnob');
 
-    let activePointer = null;
+    let pointer = null;
+
+    function reset() {
+
+        pointer = null;
+
+        output.x = 0;
+
+        output.y = 0;
+
+        knob.style.transform =
+
+            'translate(-50%, -50%)';
+
+    }
+
+    resetControls.push(reset);
 
     function update(event) {
 
         const rect = element.getBoundingClientRect();
 
-        let x = event.clientX - rect.left - rect.width / 2;
-        let y = event.clientY - rect.top - rect.height / 2;
+        let x =
+
+            event.clientX -
+
+            rect.left -
+
+            rect.width / 2;
+
+        let y =
+
+            event.clientY -
+
+            rect.top -
+
+            rect.height / 2;
 
         const radius = rect.width * .32;
+
         const distance = Math.hypot(x, y);
 
         if (distance > radius) {
+
             x *= radius / distance;
+
             y *= radius / distance;
+
         }
 
         knob.style.transform =
+
             `translate(calc(-50% + ${x}px),
+
                        calc(-50% + ${y}px))`;
 
         const nx = x / radius;
+
         const ny = y / radius;
 
-        keys[mapping.left] = nx < -.25;
-        keys[mapping.right] = nx > .25;
-        keys[mapping.up] = ny < -.25;
-        keys[mapping.down] = ny > .25;
+        function deadzone(value) {
+
+            const magnitude = Math.abs(value);
+
+            if (magnitude < .12) return 0;
+
+            return Math.sign(value) *
+
+                (magnitude - .12) / .88;
+
+        }
+
+        output.x = deadzone(nx);
+
+        output.y = deadzone(ny);
+
     }
 
     element.addEventListener('pointerdown', event => {
 
-        if (activePointer !== null || paused) return;
+        if (!started || paused || pointer !== null)
+
+            return;
 
         event.preventDefault();
 
-        activePointer = event.pointerId;
-        element.setPointerCapture(event.pointerId);
+        pointer = event.pointerId;
+
+        element.setPointerCapture(pointer);
 
         update(event);
+
     });
 
     element.addEventListener('pointermove', event => {
 
-        if (event.pointerId === activePointer)
+        if (event.pointerId === pointer)
+
             update(event);
+
     });
 
     function release(event) {
 
-        if (event.pointerId !== activePointer) return;
+        if (event.pointerId === pointer)
 
-        activePointer = null;
+            reset();
 
-        Object.values(mapping).forEach(key => {
-            keys[key] = false;
-        });
-
-        knob.style.transform = 'translate(-50%,-50%)';
     }
 
     element.addEventListener('pointerup', release);
+
     element.addEventListener('pointercancel', release);
+
     element.addEventListener('lostpointercapture', release);
+
 }
 
-createJoystick('driveJoystick', {
-    left: 'q',
-    right: 'd',
-    up: 'z',
-    down: 's'
-});
+createJoystick('driveJoystick', drive);
 
-createJoystick('armJoystick', {
-    left: 't',
-    right: 'g',
-    up: 'r',
-    down: 'f'
-});
+createJoystick('armJoystick', arm);
 
-function holdButton(id, key) {
+// ==========================================
 
-    const button = ui(id);
+// BOTÕES DE AÇÃO
 
-    button.addEventListener('pointerdown', event => {
-        if (paused) return;
+// ==========================================
+
+function holdButton(id, action) {
+
+    const element = ui(id);
+
+    element.addEventListener('pointerdown', event => {
+
+        if (!started || paused) return;
 
         event.preventDefault();
-        button.setPointerCapture(event.pointerId);
-        keys[key] = true;
+
+        element.setPointerCapture(event.pointerId);
+
+        actions[action] = true;
+
     });
 
     function release() {
-        keys[key] = false;
+
+        actions[action] = false;
+
     }
 
-    button.addEventListener('pointerup', release);
-    button.addEventListener('pointercancel', release);
-    button.addEventListener('lostpointercapture', release);
+    element.addEventListener('pointerup', release);
+
+    element.addEventListener('pointercancel', release);
+
+    element.addEventListener('lostpointercapture', release);
+
 }
 
-holdButton('rotateLeft', 'a');
-holdButton('rotateRight', 'e');
-holdButton('digButton', ' ');
-holdButton('dumpButton', 'x');
+holdButton('rotateLeft', 'left');
+
+holdButton('rotateRight', 'right');
+
+holdButton('digButton', 'dig');
+
+holdButton('dumpButton', 'dump');
 
 // ==========================================
+
+// MENU E PAUSA
+
+// ==========================================
+
+ui('startGame').onclick = () => {
+
+    started = true;
+
+    ui('intro').style.display = 'none';
+
+    notify('Operação iniciada.');
+
+};
+
+function setPause(value) {
+
+    paused = value;
+
+    clearControls();
+
+    ui('pauseOverlay').style.display =
+
+        paused ? 'grid' : 'none';
+
+    ui('pauseGame').textContent =
+
+        paused ? '▶' : 'Ⅱ';
+
+}
+
+ui('pauseGame').onclick = () => {
+
+    if (started) setPause(!paused);
+
+};
+
+ui('resumeGame').onclick = () => setPause(false);
+
+ui('missionToggle').onclick = () => {
+
+    const details = ui('missionDetails');
+
+    const open = details.style.display === 'block';
+
+    details.style.display =
+
+        open ? 'none' : 'block';
+
+    ui('missionToggle').textContent =
+
+        open ? 'Detalhes ▾' : 'Detalhes ▴';
+
+};
+
+// ==========================================
+
 // SISTEMA DE CÂMERAS
+
 // ==========================================
-
-let cameraMode = 0;
-let orbitYaw = .65;
-let orbitPitch = .48;
-let orbitDistance = 13;
-
-let paused = false;
 
 const cameraModes = [
+
     'Câmera livre',
+
     'Terceira pessoa',
+
     'Cabine',
+
     'Visão superior'
+
 ];
 
-ui('cameraSwitch').onclick = () => {
+let cameraMode = 0;
 
-    cameraMode = (cameraMode + 1) % cameraModes.length;
+let orbitYaw = .65;
+
+let orbitPitch = .48;
+
+let orbitDistance = 13;
+
+const desiredCamera = new T.Vector3();
+
+const cameraTarget = new T.Vector3();
+
+function switchCamera() {
+
+    cameraMode =
+
+        (cameraMode + 1) % cameraModes.length;
 
     ui('cameraName').textContent =
+
         cameraModes[cameraMode];
-};
+
+}
+
+function selectOrbit() {
+
+    cameraMode = 0;
+
+    ui('cameraName').textContent =
+
+        cameraModes[0];
+
+}
+
+ui('cameraSwitch').onclick = switchCamera;
 
 ui('cameraReset').onclick = () => {
 
     orbitYaw = heading + .65;
+
     orbitPitch = .48;
+
     orbitDistance = 13;
-};
 
-ui('pauseGame').onclick = () => {
+    selectOrbit();
 
-    paused = !paused;
-
-    Object.keys(keys).forEach(key => {
-        keys[key] = false;
-    });
-
-    ui('pauseGame').textContent = paused ? '▶' : 'Ⅱ';
-
-    ui('gameMessage').textContent =
-        paused ? 'JOGO PAUSADO' : '';
 };
 
 // ==========================================
-// GESTOS DE CÂMERA
+
+// GESTOS MULTITOUCH
+
 // ==========================================
 
-const canvas = r.domElement;
+const canvas = renderer.domElement;
+
 const pointers = new Map();
 
 let previousPinch = 0;
 
 canvas.addEventListener('pointerdown', event => {
 
+    if (!started || paused) return;
+
+    event.preventDefault();
+
     canvas.setPointerCapture(event.pointerId);
 
     pointers.set(event.pointerId, {
+
         x: event.clientX,
+
         y: event.clientY
+
     });
 
     previousPinch = 0;
+
 });
 
 canvas.addEventListener('pointermove', event => {
@@ -946,26 +2027,31 @@ canvas.addEventListener('pointermove', event => {
     const previous = pointers.get(event.pointerId);
 
     const dx = event.clientX - previous.x;
+
     const dy = event.clientY - previous.y;
 
     pointers.set(event.pointerId, {
+
         x: event.clientX,
+
         y: event.clientY
+
     });
 
     if (pointers.size === 1) {
 
-        if (cameraMode !== 0) {
-            cameraMode = 0;
-            ui('cameraName').textContent = cameraModes[0];
-        }
+        selectOrbit();
 
         orbitYaw -= dx * .008;
 
-        orbitPitch = T.MathUtils.clamp(
+        orbitPitch = clamp(
+
             orbitPitch + dy * .006,
+
             .08,
+
             1.45
+
         );
 
     } else if (pointers.size === 2) {
@@ -973,164 +2059,675 @@ canvas.addEventListener('pointermove', event => {
         const points = [...pointers.values()];
 
         const distance = Math.hypot(
+
             points[0].x - points[1].x,
+
             points[0].y - points[1].y
+
         );
 
-        if (previousPinch > 0) {
+        if (cameraMode === 2) selectOrbit();
 
-            orbitDistance = T.MathUtils.clamp(
-                orbitDistance * previousPinch / distance,
+        if (previousPinch > 0 && distance > 0) {
+
+            orbitDistance = clamp(
+
+                orbitDistance *
+
+                previousPinch / distance,
+
                 4,
+
                 35
+
             );
+
         }
 
         previousPinch = distance;
+
     }
+
 });
 
 function releasePointer(event) {
 
     pointers.delete(event.pointerId);
+
     previousPinch = 0;
+
 }
 
 canvas.addEventListener('pointerup', releasePointer);
+
 canvas.addEventListener('pointercancel', releasePointer);
+
 canvas.addEventListener('lostpointercapture', releasePointer);
 
 canvas.addEventListener('wheel', event => {
 
     event.preventDefault();
 
-    orbitDistance = T.MathUtils.clamp(
+    if (cameraMode === 2) selectOrbit();
+
+    orbitDistance = clamp(
+
         orbitDistance + event.deltaY * .015,
+
         4,
+
         35
+
     );
 
 }, { passive: false });
 
 // ==========================================
-// POSICIONAMENTO DAS CÂMERAS
-// ==========================================
 
-const desiredCamera = new T.Vector3();
-const cameraTarget = new T.Vector3();
+// POSICIONAMENTO DA CÂMERA
+
+// ==========================================
 
 function updateCamera() {
 
     cameraTarget.copy(rig.position);
+
     cameraTarget.y += 1.2;
+
+    cabinGlass.visible = cameraMode !== 2;
 
     if (cameraMode === 0) {
 
         const horizontal =
+
             Math.cos(orbitPitch) * orbitDistance;
 
         desiredCamera.set(
-            cameraTarget.x + Math.sin(orbitYaw) * horizontal,
-            cameraTarget.y + Math.sin(orbitPitch) * orbitDistance,
-            cameraTarget.z + Math.cos(orbitYaw) * horizontal
+
+            cameraTarget.x +
+
+            Math.sin(orbitYaw) * horizontal,
+
+            cameraTarget.y +
+
+            Math.sin(orbitPitch) * orbitDistance,
+
+            cameraTarget.z +
+
+            Math.cos(orbitYaw) * horizontal
+
         );
 
     } else if (cameraMode === 1) {
 
         const follow = new T.Vector3(
-            0, orbitDistance * .45, orbitDistance
+
+            0,
+
+            orbitDistance * .45,
+
+            orbitDistance
+
         );
 
         follow.applyAxisAngle(
-            new T.Vector3(0,1,0),
+
+            new T.Vector3(0, 1, 0),
+
             heading
+
         );
 
         desiredCamera.copy(rig.position).add(follow);
+
+        cameraTarget.z -= Math.cos(heading) * 2;
+
+        cameraTarget.x -= Math.sin(heading) * 2;
 
     } else if (cameraMode === 2) {
 
         turret.updateWorldMatrix(true, false);
 
         desiredCamera.copy(
+
             turret.localToWorld(
-                new T.Vector3(-.55, 1.65, -.65)
+
+                new T.Vector3(-.55, 1.65, -.4)
+
             )
+
         );
 
         cameraTarget.copy(
+
             turret.localToWorld(
-                new T.Vector3(-.55, 1.4, -10)
+
+                new T.Vector3(-.55, 1.2, -10)
+
             )
+
         );
 
     } else {
 
         desiredCamera.set(
+
             rig.position.x,
+
             orbitDistance + 8,
+
             rig.position.z + .1
+
         );
+
     }
 
     camera.position.copy(desiredCamera);
+
     camera.lookAt(cameraTarget);
+
 }
 
 // ==========================================
-// ATUALIZAÇÃO DA HUD E RENDERIZAÇÃO
+
+// MOVIMENTO DA ESCAVADEIRA
+
 // ==========================================
 
-const originalRender = r.render.bind(r);
+function updateMachine(dt) {
 
-r.render = function(currentScene, currentCamera) {
+    const steering = clamp(
 
-    if (paused) {
-        Object.keys(keys).forEach(key => {
-            keys[key] = false;
-        });
+        -drive.x +
+
+        (keys.q || keys.arrowleft ? 1 : 0) -
+
+        (keys.d || keys.arrowright ? 1 : 0),
+
+        -1,
+
+        1
+
+    );
+
+    const throttle = clamp(
+
+        -drive.y +
+
+        (keys.z || keys.arrowup ? 1 : 0) -
+
+        (keys.s || keys.arrowdown ? 1 : 0),
+
+        -1,
+
+        1
+
+    );
+
+    heading += steering * dt * TURN_SPEED;
+
+    rig.rotation.y = heading;
+
+    const velocity = throttle * dt * DRIVE_SPEED;
+
+    rig.position.x -= Math.sin(heading) * velocity;
+
+    rig.position.z -= Math.cos(heading) * velocity;
+
+    rig.position.x = clamp(
+
+        rig.position.x, -20, 20
+
+    );
+
+    rig.position.z = clamp(
+
+        rig.position.z, -35, 35
+
+    );
+
+    const rotation =
+
+        (actions.left || keys.a ? 1 : 0) -
+
+        (actions.right || keys.e ? 1 : 0);
+
+    swing += rotation * dt;
+
+    turret.rotation.y = swing;
+
+    const boomControl = clamp(
+
+        -arm.y +
+
+        (keys.r ? 1 : 0) -
+
+        (keys.f ? 1 : 0),
+
+        -1,
+
+        1
+
+    );
+
+    const stickControl = clamp(
+
+        -arm.x +
+
+        (keys.t ? 1 : 0) -
+
+        (keys.g ? 1 : 0),
+
+        -1,
+
+        1
+
+    );
+
+    boomAngle = clamp(
+
+        boomAngle + boomControl * dt,
+
+        -.15,
+
+        1.15
+
+    );
+
+    stickAngle = clamp(
+
+        stickAngle + stickControl * dt,
+
+        -1.7,
+
+        .2
+
+    );
+
+    let bucketTarget = -.25;
+
+    if (actions.dig || keys[' '])
+
+        bucketTarget = .65;
+
+    if (actions.dump || keys.x)
+
+        bucketTarget = -1;
+
+    bucketAngle = T.MathUtils.lerp(
+
+        bucketAngle,
+
+        bucketTarget,
+
+        Math.min(dt * 5, 1)
+
+    );
+
+    boom.rotation.x = boomAngle;
+
+    stick.rotation.x = stickAngle;
+
+    bucket.rotation.x = bucketAngle;
+
+    scene.updateMatrixWorld(true);
+
+    tip.copy(
+
+        bucket.localToWorld(
+
+            new T.Vector3(0, -.25, -.55)
+
+        )
+
+    );
+
+}
+
+// ==========================================
+
+// SISTEMA DE ESCAVAÇÃO
+
+// ==========================================
+
+function updateDigging(dt) {
+
+    const digging = actions.dig || keys[' '];
+
+    if (!digging) return;
+
+    if (load >= CAPACITY - .001) {
+
+        notify('Caçamba cheia.');
+
+        return;
+
+    }
+
+    let dug = 0;
+
+    for (const cell of cells) {
+
+        if (load >= CAPACITY - .001)
+
+            break;
+
+        const distance = Math.hypot(
+
+            cell.x - tip.x,
+
+            cell.z - tip.z
+
+        );
+
+        if (
+
+            distance < 1.25 &&
+
+            tip.y < cell.h + 1.2 &&
+
+            tip.y > -.6 &&
+
+            cell.h > 0
+
+        ) {
+
+            const amount = Math.min(
+
+                cell.h,
+
+                dt * DIG_SPEED,
+
+                CAPACITY - load
+
+            );
+
+            cell.h -= amount;
+
+            load += amount;
+
+            removed += amount;
+
+            dug += amount;
+
+            cell.mesh.scale.y = Math.max(
+
+                .001,
+
+                cell.h / cell.originalHeight
+
+            );
+
+            cell.mesh.position.y =
+
+                cell.h / 2 + .04;
+
+            cell.mesh.visible = cell.h > .005;
+
+        }
+
+    }
+
+    if (dug > 0) {
+
+        notify('Escavando…');
+
+    } else {
+
+        notify('Aproxime e abaixe a caçamba.');
+
+    }
+
+}
+
+// ==========================================
+
+// SISTEMA DE DESCARGA
+
+// ==========================================
+
+function updateDumping() {
+
+    const dumping = actions.dump || keys.x;
+
+    if (!dumping || load <= 0) return;
+
+    const insideDump =
+
+        Math.abs(tip.x + 9) < 3 &&
+
+        Math.abs(tip.z - 8) < 4;
+
+    if (insideDump) {
+
+        disposed += load;
+
+        load = 0;
+
+        const pileHeight = Math.max(
+
+            .01,
+
+            disposed * .0125
+
+        );
+
+        pile.scale.y = pileHeight / .01;
+
+        pile.position.y =
+
+            .06 + pileHeight / 2;
+
+        notify('Terra depositada.');
+
+    } else {
+
+        notify('Leve a terra até a área bege.');
+
+    }
+
+}
+
+// ==========================================
+
+// ATUALIZAÇÃO DA MISSÃO
+
+// ==========================================
+
+function updateMission() {
+
+    cargo.visible = load > .05;
+
+    cargo.scale.y = Math.max(
+
+        .01,
+
+        load / CAPACITY
+
+    );
+
+    if (!done && disposed / total >= .9) {
+
+        done = true;
+
+        notify(
+
+            'Vale Verde agradece. Missão concluída!',
+
+            8
+
+        );
+
+    }
+
+}
+
+// ==========================================
+
+// ATUALIZAÇÃO DA INTERFACE
+
+// ==========================================
+
+function updateHUD(dt) {
+
+    const missionProgress = Math.min(
+
+        100,
+
+        Math.floor(100 * disposed / total)
+
+    );
+
+    const bucketProgress = Math.min(
+
+        100,
+
+        Math.round(load / CAPACITY * 100)
+
+    );
+
+    ui('missionFill').style.width =
+
+        (done ? 100 : missionProgress) + '%';
+
+    ui('missionPercent').textContent =
+
+        done
+
+        ? 'Objetivo alcançado'
+
+        : missionProgress + '% concluído';
+
+    ui('bucketFill').style.width =
+
+        bucketProgress + '%';
+
+    ui('bucketPercent').textContent =
+
+        bucketProgress + '%';
+
+    ui('bucketFill').style.background =
+
+        bucketProgress >= 100
+
+        ? '#ef7955'
+
+        : '#efb54a';
+
+    if (messageTime > 0)
+
+        messageTime -= dt;
+
+    ui('gameMessage').textContent =
+
+        messageTime > 0
+
+        ? message
+
+        : '';
+
+    if (done) {
+
+        ui('missionTitle').textContent =
+
+            'Missão concluída';
+
+        ui('missionFill').style.background =
+
+            '#7cc88a';
+
+    }
+
+}
+
+// ==========================================
+
+// LOOP PRINCIPAL
+
+// ==========================================
+
+let last = performance.now();
+
+function loop(ms) {
+
+    requestAnimationFrame(loop);
+
+    const dt = Math.min(
+
+        Math.max((ms - last) / 1000, 0),
+
+        .05
+
+    );
+
+    last = ms;
+
+    if (started && !paused) {
+
+        updateMachine(dt);
+
+        updateDigging(dt);
+
+        updateDumping();
+
+        updateMission();
+
+        updateHUD(dt);
+
     }
 
     updateCamera();
 
-    const missionProgress = Math.min(
-        100,
-        Math.floor(100 * disposed / total)
-    );
+    renderer.render(scene, camera);
 
-    const bucketProgress = Math.min(
-        100,
-        Math.round(load / 5 * 100)
-    );
-
-    ui('missionFill').style.width =
-        missionProgress + '%';
-
-    ui('missionPercent').textContent =
-        missionProgress + '% concluído';
-
-    ui('bucketFill').style.width =
-        bucketProgress + '%';
-
-    ui('bucketPercent').textContent =
-        bucketProgress + '%';
-
-    ui('bucketFill').style.background =
-        bucketProgress >= 100 ? '#ef7955' : '#efb54a';
-
-    ui('gameMessage').textContent =
-        paused ? 'JOGO PAUSADO' : msg.textContent;
-
-    if (done) {
-        ui('missionTitle').textContent = 'Missão concluída';
-        ui('missionFill').style.background = '#7cc88a';
-    }
-
-    originalRender(currentScene, currentCamera);
-};
-
-document.title = 'Reconstrução v0.2.0 — Operação Aurora';
+}
 
 // ==========================================
-// FIM DO UPDATE v0.2.0
+
+// REDIMENSIONAMENTO
+
 // ==========================================
+
+function resize() {
+
+    camera.aspect = innerWidth / innerHeight;
+
+    camera.updateProjectionMatrix();
+
+    renderer.setSize(
+
+        innerWidth,
+
+        innerHeight
+
+    );
+
+}
+
+window.addEventListener('resize', resize);
+
+boom.rotation.x = boomAngle;
+
+stick.rotation.x = stickAngle;
+
+bucket.rotation.x = bucketAngle;
+
+scene.updateMatrixWorld(true);
+
+updateCamera();
+
+requestAnimationFrame(loop);
+
+// ==========================================
+
+// RECONSTRUÇÃO — OPERAÇÃO AURORA
+
+// VERSÃO 0.2.0
+
+// ==========================================
+
+</script>
+
+</body>
+
+</html>
