@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>RECONSTRUÇÃO v0.5.8 — Operação Aurora</title>
+<title>RECONSTRUÇÃO v0.5.9 — Operação Aurora</title>
 <style>
 * {
     box-sizing: border-box;
@@ -421,7 +421,7 @@ article button {
             e restabeleça o acesso à comunidade.
         </p>
         <button id="startGame">Iniciar operação</button>
-        <div id="version">PROTÓTIPO · VERSÃO 0.5.8</div>
+        <div id="version">PROTÓTIPO · VERSÃO 0.5.9</div>
     </article>
 </div>
 <div id="pauseOverlay">
@@ -545,17 +545,18 @@ const baseColor=new T.Color(), stakes=[]; let assisted=false, placing=false, fre
 const soilTypes=[{name:'Terra comum',color:0x90603b,grip:1,resist:1},{name:'Arenoso',color:0xc8ad76,grip:.72,resist:.65},{name:'Argiloso',color:0xa45d42,grip:.82,resist:1.4},{name:'Florestal',color:0x55462e,grip:.65,resist:.85}];
 const soilZone=new Uint8Array(pos.count);for(let i=0;i<pos.count;i++){const x=pos.getX(i),z=pos.getZ(i);if(Math.abs(x)>5){if(Math.hypot(x+15,z-23)<8)soilZone[i]=1;else if(Math.hypot(x-12,z+20)<9)soilZone[i]=2;}}
 function soilAt(x,z){return soilTypes[soilZone[Math.round(clamp((z+55)/STEP,0,N))*(N+1)+Math.round(clamp((x+55)/STEP,0,N))]];}
-function paint(i){const x=pos.getX(i),z=pos.getZ(i),h=heights[i]; baseColor.set(Math.abs(x)<4.5 && Math.abs(h)<.04 ? 0x4c5150 : x>-12&&x<-6&&z>4&&z<12&&Math.abs(h)<.04?0xb5a16e:Math.abs(h)>.04?0x90603b:0x657e48); if(Math.abs(x)>4.5&&soilZone[i])baseColor.set(soilTypes[soilZone[i]].color); colors.set([baseColor.r,baseColor.g,baseColor.b],i*3);pos.setY(i,h);}
+function soilVolumeSafe(i){return soilVolume[i]>.015;}
+function paint(i){const x=pos.getX(i),z=pos.getZ(i),h=heights[i]; baseColor.set(Math.abs(x)<4.5 && Math.abs(h)<.04 ? 0x4c5150 : x>-12&&x<-6&&z>4&&z<12&&Math.abs(h)<.04?0xb5a16e:soilVolumeSafe(i)?0x90603b:0x657e48); if(Math.abs(x)>4.5&&soilZone[i])baseColor.set(soilTypes[soilZone[i]].color); colors.set([baseColor.r,baseColor.g,baseColor.b],i*3);pos.setY(i,h);}
 function refresh(){pos.needsUpdate=true;geo.attributes.color.needsUpdate=true;geo.computeVertexNormals();geo.computeBoundingSphere();}
 function heightAt(x,z){let u=clamp((x+55)/STEP,0,N-.001),v=clamp((z+55)/STEP,0,N-.001),i=Math.floor(u),j=Math.floor(v),a=u-i,b=v-j,k=j*(N+1)+i;return (1-b)*((1-a)*heights[k]+a*heights[k+1])+b*((1-a)*heights[k+N+1]+a*heights[k+N+2]);}
-for(let i=0;i<pos.count;i++){let x=pos.getX(i),z=pos.getZ(i); heights[i]=Math.max(0,3.2*(1-Math.abs(z)/4.2))*Math.max(0,1-Math.abs(x-1)/6);paint(i);}
-geo.setAttribute('color',new T.BufferAttribute(colors,3));refresh();
-// Massa em kg; substrato natural e camada móvel são contabilizados separadamente.
 const NAT=1800, LOOSE=1450, MAX_DENSITY=1850, BASE=-3;
 const natural=new Float64Array(pos.count), soilMass=new Float64Array(pos.count), soilVolume=new Float64Array(pos.count);
-for(let i=0;i<pos.count;i++){natural[i]=0;soilVolume[i]=heights[i]*AREA;soilMass[i]=soilVolume[i]*NAT;}
+function riverZ(x){return -18+2*Math.sin(x*.12);}
+for(let i=0;i<pos.count;i++){const x=pos.getX(i),z=pos.getZ(i),r=Math.abs(z-riverZ(x));const ramp=clamp((x-5)/9,0,1);let h=ramp*(8*Math.exp(-((x-24)**2/210+(z-5)**2/480))+5*Math.exp(-((x-35)**2/180+(z+30)**2/180)));const scar=Math.exp(-((z-1)**2/8+(x-13)**2/35));h=Math.max(0,h-2.2*scar*ramp);h=h*(1-Math.exp(-r*r/8))-1.65*Math.exp(-r*r/3);natural[i]=h;const slide=3.1*Math.max(0,1-Math.abs(z-1)/4.5)*Math.max(0,1-Math.abs(x-3)/12);soilVolume[i]=slide*AREA;soilMass[i]=soilVolume[i]*NAT;heights[i]=h+slide;if(r<3)soilZone[i]=1;else if(slide>.15)soilZone[i]=Math.sin(x*1.3+z*.8)>.25?2:0;paint(i);}
+geo.setAttribute('color',new T.BufferAttribute(colors,3));refresh();
+const waterGeo=new T.BufferGeometry(), waterVerts=[];for(let x=-54;x<54;x+=1){const z=riverZ(x),q=riverZ(x+1),w=1.1,y=-.65;waterVerts.push(x,y,z-w,x+1,y,q+w,x+1,y,q-w,x,y,z-w,x,y,z+w,x+1,y,q+w);}waterGeo.setAttribute('position',new T.Float32BufferAttribute(waterVerts,3));waterGeo.computeVertexNormals();scene.add(new T.Mesh(waterGeo,new T.MeshStandardMaterial({color:0x438ca5,transparent:true,opacity:.8,side:T.DoubleSide})));
 let bucketMass=0, exportedMass=0, movedMass=0;
-const initialMass=soilMass.reduce((a,b)=>a+b,0)+pos.count*(-BASE)*AREA*NAT;
+const initialMass=soilMass.reduce((a,b)=>a+b,0)+natural.reduce((a,b)=>a+(b-BASE)*AREA*NAT,0);
 function syncSoil(i){heights[i]=natural[i]+soilVolume[i]/AREA;paint(i);}
 const total=heights.reduce((a,b)=>a+b,0)*AREA;
 function nearby(x,z,r,fn){for(let j=Math.max(1,Math.floor((z-r+55)/STEP));j<=Math.min(N-1,Math.ceil((z+r+55)/STEP));j++)for(let i=Math.max(1,Math.floor((x-r+55)/STEP));i<=Math.min(N-1,Math.ceil((x+r+55)/STEP));i++){let k=j*(N+1)+i,d=Math.hypot(pos.getX(k)-x,pos.getZ(k)-z);if(d<r)fn(k,1-d/r);}}
@@ -569,22 +570,7 @@ function rand() {
     ) >>> 0;
     return seed / 4294967296;
 }
-for (let i = 0; i < 35; i++) {
-    const x = 12 + rand() * 32;
-    const z = -45 + rand() * 90;
-    const hill = new T.Mesh(
-        new T.DodecahedronGeometry(
-            5 + rand() * 8,
-            1
-        ),
-        grass
-    );
-    hill.position.set(x, 0, z);
-    hill.scale.y = .6 + rand();
-    hill.castShadow = true;
-    hill.receiveShadow = true;
-    scene.add(hill);
-}
+const trees=[], rocks=[];
 for (let i = 0; i < 85; i++) {
     const x = (
         rand() < .5 ? -1 : 1
@@ -595,7 +581,8 @@ for (let i = 0; i < 85; i++) {
     if (x > -13 && x < -5 && z > 3 && z < 13)
         continue;
     nearby(x,z,4,(k,w)=>{if(Math.abs(pos.getX(k))>5){soilZone[k]=3;paint(k);}});
-    box(.35, 2.5, .35, soil, x, 1.25, z);
+    if(Math.abs(z-riverZ(x))<3)continue;
+    const root=new T.Group();root.position.set(x,heightAt(x,z),z);scene.add(root);box(.35,2.5,.35,soil,0,1.25,0,root);trees.push({root,angle:0,fall:0});
     const tree = new T.Mesh(
         new T.ConeGeometry(
             1.6 + rand(),
@@ -604,9 +591,9 @@ for (let i = 0; i < 85; i++) {
         ),
         foliage
     );
-    tree.position.set(x, 4, z);
+    tree.position.set(0, 4, 0);
     tree.castShadow = true;
-    scene.add(tree);
+    root.add(tree);
 }
 // ==========================================
 refresh();
@@ -1126,7 +1113,7 @@ function updateMachine(dt) {
     rig.position.z = clamp(
         rig.position.z, -35, 35
     );
-    if(vehicleOverlap()||loaderBlocked(rig)){rig.position.x=old.x;rig.position.z=old.z;heading=old.h;rig.rotation.y=heading;}
+    if(vehicleOverlap()||loaderBlocked(rig)||obstacleStep(rig,old.x,old.z,65000,dt)){rig.position.x=old.x;rig.position.z=old.z;heading=old.h;rig.rotation.y=heading;}
     compactTracks(dt,Math.max(Math.abs(throttle),Math.abs(steering)));
     const c=Math.cos(heading), sn=Math.sin(heading);
     function support(x,z){return heightAt(rig.position.x+x*c+z*sn,rig.position.z-x*sn+z*c);}
@@ -1243,7 +1230,7 @@ const fleet=document.createElement('div');fleet.style.cssText='position:absolute
 
 window.addEventListener('keydown',e=>{if(e.key.toLowerCase()==='v'&&!e.repeat)selectVehicle();});
 function depositTruckSoil(x,z,m){const pts=[];let sum=0;nearby(x,z,1.25,(i,w)=>{pts.push([i,w]);sum+=w;});if(!sum)return 0;let rem=m;pts.forEach(([i,w],j)=>{const a=j===pts.length-1?rem:m*w/sum;rem-=a;soilMass[i]+=a;soilVolume[i]+=a/LOOSE;syncSoil(i);});refresh();return m;}
-function updateTruck(dt){if(activeVehicle===1){const throttle=clamp(-drive.y+(keys.z||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0),-1,1);const steer=clamp(-drive.x+(keys.q||keys.arrowleft?1:0)-(keys.d||keys.arrowright?1:0),-1,1);truckSpeed=driveResponse(truckSpeed,throttle,bedAngle>.15?1.5:throttle<0?3:7,truck,truckHeading,truckMass,dt,VEHICLE_PHYSICS.truck);const oldX=truck.position.x,oldZ=truck.position.z,oldH=truckHeading;const oldContact=bucketContact();truckHeading+=steer*truckSpeed*dt*.22;truck.rotation.y=truckHeading;const nx=clamp(truck.position.x-Math.sin(truckHeading)*truckSpeed*dt,-20,20),nz=clamp(truck.position.z-Math.cos(truckHeading)*truckSpeed*dt,-35,35);truck.position.x=nx;truck.position.z=nz;if(vehicleOverlap()||loaderBlocked(truck)||(bucketContact().solid&&!oldContact.solid)){truck.position.x=oldX;truck.position.z=oldZ;truckHeading=oldH;truck.rotation.y=oldH;truckSpeed=0;}bedAngle=clamp(bedAngle+((actions.dump||keys.x?1:0)-(actions.dig||keys[' ']?1:0))*dt*.45,0,1.05);}
+function updateTruck(dt){if(activeVehicle===1){const throttle=clamp(-drive.y+(keys.z||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0),-1,1);const steer=clamp(-drive.x+(keys.q||keys.arrowleft?1:0)-(keys.d||keys.arrowright?1:0),-1,1);truckSpeed=driveResponse(truckSpeed,throttle,bedAngle>.15?1.5:throttle<0?3:7,truck,truckHeading,truckMass,dt,VEHICLE_PHYSICS.truck);const oldX=truck.position.x,oldZ=truck.position.z,oldH=truckHeading;const oldContact=bucketContact();truckHeading+=steer*truckSpeed*dt*.22;truck.rotation.y=truckHeading;const nx=clamp(truck.position.x-Math.sin(truckHeading)*truckSpeed*dt,-20,20),nz=clamp(truck.position.z-Math.cos(truckHeading)*truckSpeed*dt,-35,35);truck.position.x=nx;truck.position.z=nz;if(vehicleOverlap()||loaderBlocked(truck)||obstacleStep(truck,oldX,oldZ,35000,dt)||(bucketContact().solid&&!oldContact.solid)){truck.position.x=oldX;truck.position.z=oldZ;truckHeading=oldH;truck.rotation.y=oldH;truckSpeed=0;}bedAngle=clamp(bedAngle+((actions.dump||keys.x?1:0)-(actions.dig||keys[' ']?1:0))*dt*.45,0,1.05);}
 updateTruckGround(dt);bed.rotation.x=bedAngle;gate.rotation.x=-clamp((bedAngle-.2)*2,0,1.4);truck.updateWorldMatrix(true,true);
 if(bedAngle>.38&&truckMass>0){const p=bed.localToWorld(new T.Vector3(0,.15,.5));const dropped=depositTruckSoil(p.x,p.z,Math.min(truckMass,LOOSE*3*dt*(bedAngle-.38)/.67));truckMass-=dropped;emitEarth(p,dropped,false);}
 truckCargo.visible=truckMass>.01;truckCargo.scale.y=Math.max(.001,truckMass/(TRUCK_CAP*LOOSE));truckCargo.position.y=.1+.5*truckCargo.scale.y;
@@ -1383,13 +1370,16 @@ function updateInstruments(dt){const working=!!(actions.dig||actions.dump||keys[
  const speed=activeVehicle===2?Math.abs(loaderSpeed)*3.6:activeVehicle?Math.abs(truckSpeed)*3.6:actualSpeed;displaySpeed+=(speed-displaySpeed)*(1-Math.exp(-dt/.18));
  for(const [id,value,max,unit] of [['speedDial',displaySpeed,30,'km/h'],['pressureDial',25+295*filteredDemand,320,'bar'],['forceDial',100*filteredDemand,100,'%']]){ui(id+'Needle').setAttribute('transform',`rotate(${180*clamp(value/max,0,1)} 36 35)`);ui(id+'Value').textContent=Math.round(value)+' '+unit;ui(id+'Value').style.color=value/max>=.95?'#ff7966':'#ddd';}}
 
-const loader=new T.Group();scene.add(loader);loader.position.set(4,0,11);let loaderHeading=0,loaderSpeed=0,loaderMass=0,loaderLift=0,loaderTilt=0,loaderDemand=0;const LC=3;const loaderSpec={mass:14500,power:125000,traction:.65,hydraulicForce:95000,accel:1.7,brake:3.5};
+for(let j=0;j<16;j++){const x=-1+rand()*13,z=-2+rand()*6,r=.18+rand()*.38;const mesh=new T.Mesh(new T.DodecahedronGeometry(r,0),mat(0x77736a));mesh.position.set(x,heightAt(x,z)+r*.5,z);scene.add(mesh);rocks.push({mesh,r});}
+function obstacleStep(v,oldX,oldZ,force,dt){const dx=v.position.x-oldX,dz=v.position.z-oldZ;if(Math.hypot(dx,dz)<1e-6)return false;for(const t of trees){const p=t.root.position;if(t.angle<1.5&&Math.hypot(v.position.x-p.x,v.position.z-p.z)<1.65){t.fall+=force*1.1*dt;if(t.fall>18000){t.angle=.01;t.root.rotation.y=Math.atan2(dx,dz); }return true;}if(t.angle>=1.5&&Math.hypot(v.position.x-p.x,v.position.z-p.z)<1.2){p.x+=dx*.7;p.z+=dz*.7;}}for(const r of rocks){const p=r.mesh.position;if(Math.hypot(v.position.x-p.x,v.position.z-p.z)<1.3+r.r){if(force<r.r**3*90000)return true;p.x+=dx;p.z+=dz;}}return false;}
+function updateObstacles(dt){for(const t of trees){const p=t.root.position;p.y=heightAt(p.x,p.z);if(t.angle>0){t.angle=Math.min(Math.PI/2,t.angle+dt*.8);t.root.rotation.x=t.angle;}}for(const r of rocks){const p=r.mesh.position;p.y=heightAt(p.x,p.z)+r.r*.5;}}
+const loader=new T.Group();scene.add(loader);loader.position.set(4,0,11);let loaderHeading=0,loaderSpeed=0,loaderMass=0,loaderLift=0,loaderTilt=0,loaderDemand=0,loaderSteer=0;const LC=3;const loaderSpec={mass:14500,power:125000,traction:.65,hydraulicForce:95000,accel:1.7,brake:3.5};
 const frontLoader=new T.Group();loader.add(frontLoader);frontLoader.position.z=-.2;box(2.2,.85,2.3,yellow,0,1.1,1,loader);box(1.5,1.4,1.35,steel,0,2.15,.5,loader);box(1.7,.15,1.55,yellow,0,2.95,.5,loader);box(2.1,.7,1.8,yellow,0,1.05,-.9,frontLoader);
 for(const [parent,z] of [[loader,1.5],[frontLoader,-1.3]])for(const x of [-1.15,1.15]){const wheel=new T.Mesh(new T.CylinderGeometry(.65,.65,.42,20),steel);wheel.rotation.z=Math.PI/2;wheel.position.set(x,.65,z);parent.add(wheel);}
 const liftArm=new T.Group();frontLoader.add(liftArm);liftArm.position.set(0,1.25,-.6);for(const x of [-.75,.75])box(.2,.25,2.1,yellow,x,0,-1,liftArm);const scoop=new T.Group();liftArm.add(scoop);scoop.position.z=-2;box(2.65,.16,1.25,steel,0,-.4,-.35,scoop);box(2.65,.8,.15,steel,0,0,.22,scoop);for(const x of [-1.25,1.25])box(.15,.8,1.25,steel,x,0,-.35,scoop);const loaderCargo=box(2.3,.65,.9,soil,0,-.25,-.35,scoop);loaderCargo.visible=false;
 function loaderBlocked(v){return Math.hypot(v.position.x-loader.position.x,v.position.z-loader.position.z)<3.3;}
-function updateLoader(dt){if(activeVehicle===2){const throttle=clamp(-drive.y+(keys.z||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0),-1,1),steer=clamp(-drive.x+(keys.q||keys.arrowleft?1:0)-(keys.d||keys.arrowright?1:0),-1,1);const closing=actions.dig||keys[' '],opening=actions.dump||keys.x;loaderLift=clamp(loaderLift+(-arm.y+(keys.i?1:0)-(keys.k?1:0))*dt*.65,-.43,1.1);loaderTilt=clamp(loaderTilt+((closing?1:0)-(opening?1:0))*dt*.8,-.9,.8);liftArm.rotation.x=loaderLift;scoop.rotation.x=loaderTilt-loaderLift;frontLoader.rotation.y=steer*.42;loader.updateMatrixWorld(true);const edge=scoop.localToWorld(new T.Vector3(0,-.4,-.95));let resistance=0;nearby(edge.x,edge.z,1.35,(i,w)=>{resistance+=Math.max(0,heights[i]-edge.y)*AREA*NAT*G*w*soilTypes[soilZone[i]].resist;});loaderSpeed=driveResponse(loaderSpeed,throttle,5,loader,loaderHeading,loaderMass,dt,loaderSpec,throttle>0?resistance:0);const old=loader.position.clone(),oldH=loaderHeading;loaderHeading+=steer*loaderSpeed*dt*.27;loader.rotation.y=loaderHeading;loader.position.x=clamp(old.x-Math.sin(loaderHeading)*loaderSpeed*dt,-20,20);loader.position.z=clamp(old.z-Math.cos(loaderHeading)*loaderSpeed*dt,-35,35);if(loaderBlocked(rig)||loaderBlocked(truck)){loader.position.copy(old);loaderHeading=oldH;loader.rotation.y=oldH;loaderSpeed=0;}if(throttle>0||closing){let changed=false;nearby(edge.x,edge.z,1.3,(i,w)=>{if(edge.y>heights[i]+.15)return;const density=soilVolume[i]>0?soilMass[i]/soilVolume[i]:LOOSE;const v=Math.min(soilVolume[i],dt*w*.8/soilTypes[soilZone[i]].resist,Math.max(0,LC*LOOSE-loaderMass)/density);if(v<=0)return;const m=v*density;soilVolume[i]-=v;soilMass[i]-=m;loaderMass+=m;movedMass+=m;syncSoil(i);changed=true;});if(changed)refresh();}loaderDemand=clamp(.05+loaderMass/(LC*LOOSE)*.35+resistance/loaderSpec.hydraulicForce,0,1);}
-loader.position.y=heightAt(loader.position.x,loader.position.z);groundClearance(loader,[-1.15,1.15].flatMap(x=>[-1.5,1.5].map(z=>[x,0,z])));loader.updateMatrixWorld(true);if(loaderTilt<-.35&&loaderMass>0){const p=scoop.localToWorld(new T.Vector3(0,-.35,-.85));const m=Math.min(loaderMass,dt*LOOSE*1.5);const got=truckReceive(p,m);loaderMass-=got+depositTruckSoil(p.x,p.z,m-got);emitEarth(p,got,true);emitEarth(p,m-got,false);}loaderCargo.visible=loaderMass>1;loaderCargo.scale.y=Math.max(.01,loaderMass/(LC*LOOSE));}
+function updateLoader(dt){if(activeVehicle===2){const throttle=clamp(-drive.y+(keys.z||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0),-1,1),steer=clamp(-drive.x+(keys.q||keys.arrowleft?1:0)-(keys.d||keys.arrowright?1:0),-1,1);const closing=actions.dig||keys[' '],opening=actions.dump||keys.x;loaderLift=clamp(loaderLift+(-arm.y+(keys.i?1:0)-(keys.k?1:0))*dt*.65,-.43,1.1);loaderTilt=clamp(loaderTilt+((closing?1:0)-(opening?1:0))*dt*.8,-.9,.8);liftArm.rotation.x=loaderLift;scoop.rotation.x=loaderTilt-loaderLift;loaderSteer+=clamp(steer*.42-loaderSteer,-dt*.65,dt*.65);frontLoader.rotation.y=loaderSteer;loader.updateMatrixWorld(true);const edge=scoop.localToWorld(new T.Vector3(0,-.4,-.95));let resistance=0;nearby(edge.x,edge.z,1.35,(i,w)=>{resistance+=Math.max(0,heights[i]-edge.y)*AREA*NAT*G*w*soilTypes[soilZone[i]].resist;});loaderSpeed=driveResponse(loaderSpeed,throttle,5,loader,loaderHeading,loaderMass,dt,loaderSpec,throttle>0?resistance:0);const old=loader.position.clone(),oldH=loaderHeading;loaderHeading+=loaderSteer/.42*loaderSpeed*dt*.27;loader.rotation.y=loaderHeading;loader.position.x=clamp(old.x-Math.sin(loaderHeading)*loaderSpeed*dt,-20,20);loader.position.z=clamp(old.z-Math.cos(loaderHeading)*loaderSpeed*dt,-35,35);if(loaderBlocked(rig)||loaderBlocked(truck)||obstacleStep(loader,old.x,old.z,loaderSpec.hydraulicForce,dt)){loader.position.copy(old);loaderHeading=oldH;loader.rotation.y=oldH;loaderSpeed=0;}if(throttle>0||closing){let changed=false;nearby(edge.x,edge.z,1.3,(i,w)=>{if(edge.y>heights[i]+.15)return;const density=soilVolume[i]>0?soilMass[i]/soilVolume[i]:LOOSE;const v=Math.min(soilVolume[i],dt*w*.8/soilTypes[soilZone[i]].resist,Math.max(0,LC*LOOSE-loaderMass)/density);if(v<=0)return;const m=v*density;soilVolume[i]-=v;soilMass[i]-=m;loaderMass+=m;movedMass+=m;syncSoil(i);changed=true;});if(changed)refresh();}loaderDemand=clamp(.05+loaderMass/(LC*LOOSE)*.35+resistance/loaderSpec.hydraulicForce,0,1);}
+loader.rotation.order='YXZ';loader.rotation.set(0,loaderHeading,0,'YXZ');loader.updateMatrixWorld(true);const contacts=[];for(const [parent,z] of [[loader,1.5],[frontLoader,-1.3]])for(const x of [-1.15,1.15]){const p=parent.localToWorld(new T.Vector3(x,0,z));contacts.push(heightAt(p.x,p.z));}const rear=(contacts[0]+contacts[1])/2,front=(contacts[2]+contacts[3])/2;loader.rotation.x=-Math.atan2(rear-front,3);loader.rotation.z=Math.atan2((contacts[1]+contacts[3]-contacts[0]-contacts[2])/2,2.3);loader.position.y=(rear+front)/2;loader.updateMatrixWorld(true);loader.updateMatrixWorld(true);if(loaderTilt<-.35&&loaderMass>0){const p=scoop.localToWorld(new T.Vector3(0,-.35,-.85));const m=Math.min(loaderMass,dt*LOOSE*1.5);const got=truckReceive(p,m);loaderMass-=got+depositTruckSoil(p.x,p.z,m-got);emitEarth(p,got,true);emitEarth(p,m-got,false);}loaderCargo.visible=loaderMass>1;loaderCargo.scale.y=Math.max(.01,loaderMass/(LC*LOOSE));}
 let last = performance.now();
 function loop(ms) {
     requestAnimationFrame(loop);
@@ -1404,6 +1394,7 @@ function loop(ms) {
         if(activeVehicle){bucket.updateWorldMatrix(true,false);}
         updateDumping(dt);
         settleSoil(dt);
+        updateObstacles(dt);
         updateEarth(dt);
         auditSoil(dt);
         updateMission();
@@ -1433,7 +1424,7 @@ updateCamera();
 requestAnimationFrame(loop);
 // ==========================================
 // RECONSTRUÇÃO — OPERAÇÃO AURORA
-// VERSÃO 0.5.8
+// VERSÃO 0.5.9
 // ==========================================
 </script>
 </body>
