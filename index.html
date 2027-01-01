@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>RECONSTRUÇÃO v0.5.6 — Operação Aurora</title>
+<title>RECONSTRUÇÃO v0.5.7 — Operação Aurora</title>
 <style>
 * {
     box-sizing: border-box;
@@ -421,7 +421,7 @@ article button {
             e restabeleça o acesso à comunidade.
         </p>
         <button id="startGame">Iniciar operação</button>
-        <div id="version">PROTÓTIPO · VERSÃO 0.5.6</div>
+        <div id="version">PROTÓTIPO · VERSÃO 0.5.7</div>
     </article>
 </div>
 <div id="pauseOverlay">
@@ -1057,8 +1057,9 @@ function truckSolid(p){const q=truck.worldToLocal(p.clone());const inside=(v,x,y
 }
 function bucketContact(){scene.updateMatrixWorld(true);let depth=0,shellDepth=0,solid=false;for(const v of contactSamples){const p=bucket.localToWorld(v.clone());const d=heightAt(p.x,p.z)-p.y;depth=Math.max(depth,d); // Cutting lip and teeth may enter soil during scooping, never truck steel.
  if(v.z<.40)shellDepth=Math.max(shellDepth,d);solid=solid||truckSolid(p);}return {depth,shellDepth,solid};}
-function pushBucketSoil(dt,dx,dz){let changed=false;const speed=Math.hypot(dx,dz);for(const v of contactSamples.filter((_,i)=>i%3===0)){const p=bucket.localToWorld(v.clone());if(p.y>heightAt(p.x,p.z)+.12)continue;nearby(p.x,p.z,.55,(i,w)=>{if(soilVolume[i]<=0)return;const old=soilVolume[i],min=soilMass[i]/MAX_DENSITY;soilVolume[i]=Math.max(min,old-(old-min)*Math.min(.2,dt*2*w));if(old!==soilVolume[i]){syncSoil(i);changed=true;}if(speed>.0001){const ns=[i-1,i+1,i-N-1,i+N+1];const j=ns.reduce((a,b)=>((pos.getX(b)-pos.getX(i))*dx+(pos.getZ(b)-pos.getZ(i))*dz)>((pos.getX(a)-pos.getX(i))*dx+(pos.getZ(a)-pos.getZ(i))*dz)?b:a);changed=transfer(i,j,Math.min(soilVolume[i],speed*AREA*w*.35))||changed;}});}if(changed)refresh();}
+function pushBucketSoil(dt,dx,dz){let changed=false;const speed=Math.hypot(dx,dz);for(const v of contactSamples){const p=bucket.localToWorld(v.clone());if(p.y>heightAt(p.x,p.z)+.12)continue;nearby(p.x,p.z,.55,(i,w)=>{if(soilVolume[i]<=0)return;const old=soilVolume[i],min=soilMass[i]/MAX_DENSITY;soilVolume[i]=Math.max(min,old-(old-min)*Math.min(.2,dt*2*w));if(old!==soilVolume[i]){syncSoil(i);changed=true;}if(speed>.0001){const ns=[i-1,i+1,i-N-1,i+N+1];const j=ns.reduce((a,b)=>((pos.getX(b)-pos.getX(i))*dx+(pos.getZ(b)-pos.getZ(i))*dz)>((pos.getX(a)-pos.getX(i))*dx+(pos.getZ(a)-pos.getZ(i))*dz)?b:a);changed=transfer(i,j,Math.min(soilVolume[i],speed*AREA*w*1.6))||changed;}});}if(changed)refresh();}
 
+let cutMotion=0;
 let hydraulicDemand=0, hydraulicLimit=false, actualSpeed=0, excavatorSpeed=0;
 // Shared approximate vehicle physics, SI units.
 const VEHICLE_PHYSICS={excavator:{mass:18000,power:105000,traction:.72,hydraulicForce:85000,accel:1.5,brake:3.5},truck:{mass:12000,power:180000,traction:.48,hydraulicForce:65000,accel:1.5,brake:3.5}};
@@ -1083,6 +1084,14 @@ function driveResponse(current, throttle, maxSpeed, vehicle, yaw, payload, dt, s
  vehicle.userData.slip=!!throttle&&required>=available;
  return current+clamp(target-current,-rate*dt,rate*dt);
 }
+// Solid underbody clearance, sampled in world space after suspension alignment.
+function groundClearance(vehicle, points){
+ vehicle.updateWorldMatrix(true,false);let lift=0;
+ for(const [x,y,z] of points){const p=vehicle.localToWorld(new T.Vector3(x,y,z));lift=Math.max(lift,heightAt(p.x,p.z)-p.y);}
+ vehicle.position.y+=Math.max(0,lift-.025);vehicle.updateWorldMatrix(true,false);
+}
+const trackGroundPoints=[-1.30,-1,0,1,1.30].flatMap(x=>[-1.5,-.75,0,.75,1.5].map(z=>[x,Math.abs(x)<.7?.65:.075,z]));
+const truckGroundPoints=[-1.16,1.16].flatMap(x=>[-2.15,.9,2.05].flatMap(z=>[[x,0,z],[x,.16,z-.4],[x,.16,z+.4]])).concat([-1.1,0,1.1].flatMap(x=>[-3,-2,-1,0,1,2,3].map(z=>[x,.625,z])));
 function updateMachine(dt) {
  const old={x:rig.position.x,z:rig.position.z,h:heading,s:swing,b:boomAngle,t:stickAngle,c:bucketAngle};const before=bucketContact();const oldTip=bucket.localToWorld(new T.Vector3(0,-.98,.56));
     const steering = clamp(
@@ -1119,6 +1128,7 @@ function updateMachine(dt) {
     for(const x of [-1,1])for(const z of [-1.25,0,1.25]){const h=support(x,z);if(z<0)front+=h/2;if(z>0)back+=h/2;if(x<0)left+=h/3;else right+=h/3;}
     rig.position.y=(left+right)/2;
     rig.rotation.order='YXZ';rig.rotation.x=clamp(-Math.atan2(back-front,2.5),-.55,.55);rig.rotation.z=clamp(Math.atan2(right-left,2),-.55,.55);
+    groundClearance(rig,trackGroundPoints);
     const rotation =
         (actions.left || keys.a ? 1 : 0) -
         (actions.right || keys.e ? 1 : 0);
@@ -1149,7 +1159,7 @@ function updateMachine(dt) {
         .2
     );
     const curl = Number(!!(actions.dig || keys[' '])) - Number(!!(actions.dump || keys.x));
-    const scooping=curl>0;
+    const scooping=curl>0 && bucketAngle>-.85+1e-5 && Math.abs(throttle)<.12 && Math.abs(excavatorSpeed)<.35;
     const resistance=scooping?1:clamp(1-soilResistance()/VEHICLE_PHYSICS.excavator.hydraulicForce,.1,1);
     bucketAngle = clamp(bucketAngle - curl * dt * .85 * resistance, -0.85, 1.65);
     boom.rotation.x = boomAngle;
@@ -1157,11 +1167,11 @@ function updateMachine(dt) {
     bucket.rotation.x = bucketAngle;
     scene.updateMatrixWorld(true);
     const after=bucketContact();const nextTip=bucket.localToWorld(new T.Vector3(0,-.98,.56));
-    if(!after.solid && after.depth>.015 && !(actions.dig||keys[' ']))pushBucketSoil(dt,nextTip.x-oldTip.x,nextTip.z-oldTip.z);
+    if(!after.solid && after.depth>.015 && !scooping)pushBucketSoil(dt,nextTip.x-oldTip.x,nextTip.z-oldTip.z);
     const contact=bucketContact();const digging=scooping;
     // During a cut, the lip enters the soil; the rear shell retains a finite resistance limit.
     const soilForce=soilResistance();
-    const soilBlocked=!digging && contact.depth>Math.max(before.depth+.005,.035) && soilForce>=VEHICLE_PHYSICS.excavator.hydraulicForce;
+    const soilBlocked=!digging && contact.depth>Math.max(before.depth+.005,.035) ;
     hydraulicLimit=(contact.solid&&!before.solid)||soilBlocked||(curl>0&&bucketAngle<=-.85)||(curl<0&&bucketAngle>=1.65);
     hydraulicDemand=hydraulicLimit?1:Math.min(.95,.18+Math.max(0,contact.depth)*.65+bucketMass/(CAPACITY*LOOSE)*.25);
     const payload=clamp(bucketMass/(CAPACITY*LOOSE),0,1);
@@ -1172,6 +1182,8 @@ function updateMachine(dt) {
       rig.position.x=old.x;rig.position.z=old.z;heading=old.h;swing=old.s;boomAngle=old.b;stickAngle=old.t;bucketAngle=old.c;
       rig.rotation.y=heading;turret.rotation.y=swing;boom.rotation.x=boomAngle;stick.rotation.x=stickAngle;bucket.rotation.x=bucketAngle;scene.updateMatrixWorld(true);
     }
+    groundClearance(rig,trackGroundPoints);
+    cutMotion=scooping?Math.max(0,old.c-bucketAngle):0;
     actualSpeed=Math.hypot(rig.position.x-old.x,rig.position.z-old.z)/Math.max(dt,.001)*3.6;
     if(Math.abs(velocity)>1e-6 && actualSpeed<Math.abs(excavatorSpeed)*3.6*.1)excavatorSpeed=0;
     tip.copy(
@@ -1184,7 +1196,7 @@ function updateMachine(dt) {
 // SISTEMA DE ESCAVAÇÃO
 // ==========================================
 function updateDigging(dt){
- if(!(actions.dig||keys[' ']) || actions.dump||keys.x || bucketContact().solid)return;
+ if(cutMotion<=1e-6 || actions.dump||keys.x || bucketContact().solid)return;
  let dug=0;
  // Sample the cutting edge and the open mouth, not the back of the shell.
  const mouth=bucket.localToWorld(new T.Vector3(0,-.72,.36));
@@ -1244,6 +1256,7 @@ function updateTruckGround(dt){
  const front=avg(samples.filter(w=>w.z<0)),rear=avg(samples.filter(w=>w.z>0)),left=avg(samples.filter(w=>w.x<0)),right=avg(samples.filter(w=>w.x>0));
  truck.rotation.order='YXZ';truck.rotation.y=truckHeading;truck.rotation.x=-Math.atan2(rear-front,3.625);truck.rotation.z=Math.atan2(right-left,2.32);
  truck.position.y=avg(samples)-Math.sin(truck.rotation.x)*(.9+2.05-2.15)/3;
+ groundClearance(truck,truckGroundPoints);
 }
 // Bounded visual-only clods; the existing mass ledger remains authoritative.
 const earthPool=[];const earthGeo=new T.IcosahedronGeometry(1,0);const earthMat=mat(0x90603b);
@@ -1406,7 +1419,7 @@ updateCamera();
 requestAnimationFrame(loop);
 // ==========================================
 // RECONSTRUÇÃO — OPERAÇÃO AURORA
-// VERSÃO 0.5.6
+// VERSÃO 0.5.7
 // ==========================================
 </script>
 </body>
