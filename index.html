@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>RECONSTRUÇÃO v0.4.2 — Operação Aurora</title>
+<title>RECONSTRUÇÃO v0.5.0 — Operação Aurora</title>
 <style>
 * {
     box-sizing: border-box;
@@ -374,7 +374,7 @@ article button {
         <button id="cameraReset">↻</button>
         <button id="settingsBtn">⚙</button><button id="stakeBtn">Estacas</button><button id="pauseGame">Ⅱ</button>
     </div>
-    <div id="cameraName">Câmera livre</div>
+    <button id="vehicleSwitch" style="position:absolute;top:58px;left:50%;transform:translateX(-50%);pointer-events:auto">Escavadeira · V</button><div id="cameraName">Câmera livre</div>
     <div id="driveJoystick" class="joystick">
         <div class="joyKnob"></div>
         <div class="joyLabel">CONDUÇÃO</div>
@@ -421,7 +421,7 @@ article button {
             e restabeleça o acesso à comunidade.
         </p>
         <button id="startGame">Iniciar operação</button>
-        <div id="version">PROTÓTIPO · VERSÃO 0.4.2</div>
+        <div id="version">PROTÓTIPO · VERSÃO 0.5.0</div>
     </article>
 </div>
 <div id="pauseOverlay">
@@ -911,7 +911,7 @@ function selectOrbit() {
 }
 ui('cameraSwitch').onclick = switchCamera;
 ui('cameraReset').onclick = () => {
-    orbitYaw = heading + .65;
+    orbitYaw = (activeVehicle?truckHeading:heading) + .65;
     orbitPitch = .48;
     orbitDistance = 13;
     selectOrbit();
@@ -988,6 +988,8 @@ canvas.addEventListener('wheel', event => {
 // POSICIONAMENTO DA CÂMERA
 // ==========================================
 function updateCamera() {
+    if(activeVehicle){cabinGlass.visible=true;cameraTarget.copy(truck.position);cameraTarget.y+=1.5;const yaw=cameraMode===1?truckHeading:orbitYaw;const h=Math.cos(orbitPitch)*orbitDistance;if(cameraMode===2){desiredCamera.copy(truck.localToWorld(new T.Vector3(0,2.55,-2.8)));cameraTarget.copy(truck.localToWorld(new T.Vector3(0,2,-15)));}else if(cameraMode===3){desiredCamera.copy(cameraTarget).add(new T.Vector3(0,orbitDistance+8,.1));}else{desiredCamera.copy(cameraTarget).add(new T.Vector3(Math.sin(yaw)*h,Math.sin(orbitPitch)*orbitDistance,Math.cos(yaw)*h));}camera.position.copy(desiredCamera);camera.lookAt(cameraTarget);return;}
+
     cameraTarget.copy(rig.position);
     cameraTarget.y += 1.2;
     cabinGlass.visible = cameraMode !== 2;
@@ -1133,6 +1135,33 @@ function updateDigging(dt){
  load=bucketMass/LOOSE;movedMass+=dug;
  if(dug){refresh();notify('Escavando…');}else notify(load>=CAPACITY-.001?'Caçamba cheia.':'Aproxime a caçamba do solo.');
 }
+
+// Caminhão basculante independente: frente -Z, dobradiça traseira +Z.
+const truck=new T.Group();scene.add(truck);truck.position.set(-3.4,0,8);truck.rotation.y=0;
+const truckPaint=mat(0xc77b32), truckBedMat=mat(0x777d78);
+box(2.35,.45,6.2,dark,0,.85,0,truck);
+box(2.3,1.65,1.8,truckPaint,0,1.85,-2.15,truck);
+box(2.05,.65,.12,glass,0,2.25,-3.08,truck);
+for(const x of [-1.16,1.16])for(const z of [-2.15,.9,2.05]){const wheel=new T.Mesh(new T.CylinderGeometry(.57,.57,.42,20),dark);wheel.rotation.z=Math.PI/2;wheel.position.set(x,.57,z);wheel.castShadow=true;truck.add(wheel);}
+const bed=new T.Group();truck.add(bed);bed.position.set(0,1.18,2.85);
+box(2.35,.18,4.25,truckBedMat,0,0,-2.125,bed);
+for(const x of [-1.12,1.12])box(.12,1.12,4.25,truckBedMat,x,.59,-2.125,bed);
+box(2.35,1.12,.12,truckBedMat,0,.59,-4.19,bed);
+const gate=new T.Group();bed.add(gate);gate.position.set(0,1.15,0);box(2.35,1.12,.12,truckBedMat,0,-.56,0,gate);
+const truckCargo=box(2.08,1,3.95,soil,0,.1,-2.125,bed);truckCargo.visible=false;
+const zone=new T.LineLoop(new T.BufferGeometry().setFromPoints([[-12,4],[-6,4],[-6,12],[-12,12]].map(([x,z])=>new T.Vector3(x,.07,z))),new T.LineBasicMaterial({color:0xffcf65}));scene.add(zone);
+const TRUCK_CAP=8;let truckMass=0,bedAngle=0,truckHeading=0,activeVehicle=0,truckSpeed=0;
+function selectVehicle(){if(!started||paused||ui('settings').style.display==='block'||ui('survey').style.display==='block')return;clearControls();truckSpeed=0;activeVehicle=1-activeVehicle;ui('vehicleSwitch').textContent=(activeVehicle?'Caminhão':'Escavadeira')+' · V';ui('digButton').textContent=activeVehicle?'BAIXAR':'FECHAR';ui('dumpButton').textContent=activeVehicle?'ELEVAR':'ABRIR';ui('armJoystick').style.visibility=ui('rotationControls').style.visibility=activeVehicle?'hidden':'visible';orbitYaw=(activeVehicle?truckHeading:heading)+.65;notify(activeVehicle?'Caminhão selecionado':'Escavadeira selecionada');}
+ui('vehicleSwitch').onclick=selectVehicle;
+window.addEventListener('keydown',e=>{if(e.key.toLowerCase()==='v'&&!e.repeat)selectVehicle();});
+function depositTruckSoil(x,z,m){const pts=[];let sum=0;nearby(x,z,1.25,(i,w)=>{pts.push([i,w]);sum+=w;});if(!sum)return 0;let rem=m;pts.forEach(([i,w],j)=>{const a=j===pts.length-1?rem:m*w/sum;rem-=a;soilMass[i]+=a;soilVolume[i]+=a/LOOSE;syncSoil(i);});refresh();return m;}
+function updateTruck(dt){if(activeVehicle){const throttle=clamp(-drive.y+(keys.z||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0),-1,1);const steer=clamp(-drive.x+(keys.q||keys.arrowleft?1:0)-(keys.d||keys.arrowright?1:0),-1,1);truckSpeed=T.MathUtils.lerp(truckSpeed,throttle*(bedAngle>.15?1.5:throttle<0?3:7),Math.min(1,dt*3));truckHeading+=steer*truckSpeed*dt*.22;truck.rotation.y=truckHeading;const nx=clamp(truck.position.x-Math.sin(truckHeading)*truckSpeed*dt,-20,20),nz=clamp(truck.position.z-Math.cos(truckHeading)*truckSpeed*dt,-35,35);if(Math.hypot(nx-rig.position.x,nz-rig.position.z)>3){truck.position.x=nx;truck.position.z=nz;}bedAngle=clamp(bedAngle+((actions.dump||keys.x?1:0)-(actions.dig||keys[' ']?1:0))*dt*.45,0,1.05);}
+truck.position.y=heightAt(truck.position.x,truck.position.z);bed.rotation.x=bedAngle;gate.rotation.x=-clamp((bedAngle-.2)*2,0,1.4);truck.updateWorldMatrix(true,true);
+if(bedAngle>.38&&truckMass>0){const p=bed.localToWorld(new T.Vector3(0,.15,.5));truckMass-=depositTruckSoil(p.x,p.z,Math.min(truckMass,LOOSE*3*dt*(bedAngle-.38)/.67));}
+truckCargo.visible=truckMass>.01;truckCargo.scale.y=Math.max(.001,truckMass/(TRUCK_CAP*LOOSE));truckCargo.position.y=.1+.5*truckCargo.scale.y;
+}
+function truckReceive(p,m){if(bedAngle>.12)return 0;bed.updateWorldMatrix(true,false);const q=bed.worldToLocal(p.clone());if(Math.abs(q.x)>1.08||q.z>-.12||q.z< -4.12||q.y<1.15)return 0;const accepted=Math.min(m,Math.max(0,TRUCK_CAP*LOOSE-truckMass));truckMass+=accepted;return accepted;}
+
 function updateDumping(dt){
  if(bucketMass<=0)return;
  const down=openingDown();
@@ -1141,9 +1170,9 @@ function updateDumping(dt){
  const points=[];let sum=0;
  nearby(tip.x,tip.z,.95,(i,w)=>{points.push([i,w]);sum+=w;});
  if(!sum)return;
- const mass=Math.min(bucketMass,LOOSE*1.2*flow*flow*dt);let remaining=mass;
- for(let j=0;j<points.length;j++){const [i,w]=points[j];const m=j===points.length-1?remaining:mass*w/sum;remaining-=m;soilMass[i]+=m;soilVolume[i]+=m/LOOSE;syncSoil(i);}
- bucketMass-=mass;load=bucketMass/LOOSE;refresh();notify('Descarregando…');
+ const mass=Math.min(bucketMass,LOOSE*1.2*flow*flow*dt);const received=truckReceive(tip,mass);const groundMass=mass-received;let remaining=groundMass;
+ for(let j=0;j<points.length;j++){const [i,w]=points[j];const m=j===points.length-1?remaining:groundMass*w/sum;remaining-=m;soilMass[i]+=m;soilVolume[i]+=m/LOOSE;syncSoil(i);}
+ bucketMass-=mass;load=bucketMass/LOOSE;refresh();notify(received>0?'Carregando caminhão…':'Descarregando…');
 }
 // Conservative transfer of mobile soil, including its current volume.
 function transfer(i,j,v){v=Math.min(v,soilVolume[i]);if(v<=1e-10)return false;const m=soilMass[i]*v/soilVolume[i];soilMass[i]-=m;soilVolume[i]-=v;soilMass[j]+=m;soilVolume[j]+=v;syncSoil(i);syncSoil(j);return true;}
@@ -1159,7 +1188,7 @@ function compactTracks(dt,activity){compactClock+=dt;if(compactClock<.10)return;
  });if(changed)refresh();}
 let auditClock=0;
 function auditSoil(dt){auditClock+=dt;if(auditClock<.5)return;auditClock=0;let mass=0;for(let i=0;i<pos.count;i++)mass+=soilMass[i]+(natural[i]-BASE)*AREA*NAT;
- const error=mass+bucketMass+exportedMass-initialMass;
+ const error=mass+bucketMass+truckMass+exportedMass-initialMass;
  ui('soilAudit').textContent='Caçamba: '+(bucketMass/1000).toFixed(2)+' t | Movimentado: '+(movedMass/1000).toFixed(2)+' t | Balanço: '+error.toFixed(3)+' kg';
 }
 function roadProgress(){let left=0;for(let i=0;i<pos.count;i++)if(Math.abs(pos.getX(i))<4.5&&Math.abs(pos.getZ(i))<5)left+=Math.max(0,heights[i])*AREA;return Math.max(0,initialRoad-left);}
@@ -1192,7 +1221,7 @@ function updateHUD(dt) {
     );
     const bucketProgress = Math.min(
         100,
-        Math.round(load / CAPACITY * 100)
+        Math.round(activeVehicle?truckMass/(TRUCK_CAP*LOOSE)*100:load / CAPACITY * 100)
     );
     ui('missionFill').style.width =
         (done ? 100 : missionProgress) + '%';
@@ -1203,7 +1232,7 @@ function updateHUD(dt) {
     ui('bucketFill').style.width =
         bucketProgress + '%';
     ui('bucketPercent').textContent =
-        load.toFixed(2)+' / '+CAPACITY+' m³';
+        activeVehicle?(truckMass/LOOSE).toFixed(2)+' / '+TRUCK_CAP+' m³':load.toFixed(2)+' / '+CAPACITY+' m³';
     ui('bucketFill').style.background =
         bucketProgress >= 100
         ? '#ef7955'
@@ -1243,8 +1272,9 @@ function loop(ms) {
     );
     last = ms;
     if (started && !paused && ui('settings').style.display!=='block' && ui('survey').style.display!=='block') {
-        updateMachine(dt);
-        updateDigging(dt);
+        if(!activeVehicle){updateMachine(dt);updateDigging(dt);}
+        updateTruck(dt);
+        if(activeVehicle){bucket.updateWorldMatrix(true,false);}
         updateDumping(dt);
         settleSoil(dt);
         auditSoil(dt);
@@ -1274,7 +1304,7 @@ updateCamera();
 requestAnimationFrame(loop);
 // ==========================================
 // RECONSTRUÇÃO — OPERAÇÃO AURORA
-// VERSÃO 0.4.2
+// VERSÃO 0.5.0
 // ==========================================
 </script>
 </body>
