@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>RECONSTRUÇÃO v0.5.2 — Operação Aurora</title>
+<title>RECONSTRUÇÃO v0.5.3 — Operação Aurora</title>
 <style>
 * {
     box-sizing: border-box;
@@ -421,7 +421,7 @@ article button {
             e restabeleça o acesso à comunidade.
         </p>
         <button id="startGame">Iniciar operação</button>
-        <div id="version">PROTÓTIPO · VERSÃO 0.5.2</div>
+        <div id="version">PROTÓTIPO · VERSÃO 0.5.3</div>
     </article>
 </div>
 <div id="pauseOverlay">
@@ -1055,7 +1055,8 @@ function truckSolid(p){const q=truck.worldToLocal(p.clone());const inside=(v,x,y
  if(inside(q,0,.85,0,2.35,.45,6.2)||inside(q,0,1.85,-2.15,2.3,1.65,1.8))return true;
  const r=bed.worldToLocal(p.clone());return inside(r,0,0,-2.125,2.35,.18,4.25)||inside(r,-1.12,.59,-2.125,.12,1.12,4.25)||inside(r,1.12,.59,-2.125,.12,1.12,4.25)||inside(r,0,.59,-4.19,2.35,1.12,.12)||inside(gate.worldToLocal(p.clone()),0,-.56,0,2.35,1.12,.12);
 }
-function bucketContact(){scene.updateMatrixWorld(true);let depth=0,solid=false;for(const v of contactSamples){const p=bucket.localToWorld(v.clone());depth=Math.max(depth,heightAt(p.x,p.z)-p.y);solid=solid||truckSolid(p);}return {depth,solid};}
+function bucketContact(){scene.updateMatrixWorld(true);let depth=0,shellDepth=0,solid=false;for(const v of contactSamples){const p=bucket.localToWorld(v.clone());const d=heightAt(p.x,p.z)-p.y;depth=Math.max(depth,d); // Cutting lip and teeth may enter soil during scooping, never truck steel.
+ if(v.z<.40)shellDepth=Math.max(shellDepth,d);solid=solid||truckSolid(p);}return {depth,shellDepth,solid};}
 function pushBucketSoil(dt,dx,dz){let changed=false;const speed=Math.hypot(dx,dz);for(const v of contactSamples.filter((_,i)=>i%3===0)){const p=bucket.localToWorld(v.clone());if(p.y>heightAt(p.x,p.z)+.12)continue;nearby(p.x,p.z,.55,(i,w)=>{if(soilVolume[i]<=0)return;const old=soilVolume[i],min=soilMass[i]/MAX_DENSITY;soilVolume[i]=Math.max(min,old-(old-min)*Math.min(.2,dt*2*w));if(old!==soilVolume[i]){syncSoil(i);changed=true;}if(speed>.0001){const ns=[i-1,i+1,i-N-1,i+N+1];const j=ns.reduce((a,b)=>((pos.getX(b)-pos.getX(i))*dx+(pos.getZ(b)-pos.getZ(i))*dz)>((pos.getX(a)-pos.getX(i))*dx+(pos.getZ(a)-pos.getZ(i))*dz)?b:a);changed=transfer(i,j,Math.min(soilVolume[i],speed*AREA*w*.35))||changed;}});}if(changed)refresh();}
 
 function updateMachine(dt) {
@@ -1123,15 +1124,19 @@ function updateMachine(dt) {
         .2
     );
     const curl = Number(!!(actions.dig || keys[' '])) - Number(!!(actions.dump || keys.x));
-    bucketAngle = clamp(bucketAngle - curl * dt * .85, -0.85, 1.65);
+    const scooping=curl>0 && openingDown()<=.30 && bucketMass<CAPACITY*LOOSE-.01;
+    const resistance=scooping?1/(1+Math.max(0,before.shellDepth)*2):1;
+    bucketAngle = clamp(bucketAngle - curl * dt * .85 * resistance, -0.85, 1.65);
     boom.rotation.x = boomAngle;
     stick.rotation.x = stickAngle;
     bucket.rotation.x = bucketAngle;
     scene.updateMatrixWorld(true);
     const after=bucketContact();const nextTip=bucket.localToWorld(new T.Vector3(0,-.98,.56));
     if(!after.solid && after.depth>.015 && !(actions.dig||keys[' ']))pushBucketSoil(dt,nextTip.x-oldTip.x,nextTip.z-oldTip.z);
-    const contact=bucketContact();const digging=!!(actions.dig||keys[' '])&&openingDown()<=.30;
-    if((contact.solid&&!before.solid)||contact.depth>Math.max(before.depth+.005,digging?.16:.035)){
+    const contact=bucketContact();const digging=scooping && openingDown()<=.30;
+    // During a cut, the lip enters the soil; the rear shell retains a finite resistance limit.
+    const soilBlocked=digging?contact.shellDepth>Math.max(before.shellDepth+.005,.48):contact.depth>Math.max(before.depth+.005,.035);
+    if((contact.solid&&!before.solid)||soilBlocked){
       rig.position.x=old.x;rig.position.z=old.z;heading=old.h;swing=old.s;boomAngle=old.b;stickAngle=old.t;bucketAngle=old.c;
       rig.rotation.y=heading;turret.rotation.y=swing;boom.rotation.x=boomAngle;stick.rotation.x=stickAngle;bucket.rotation.x=bucketAngle;scene.updateMatrixWorld(true);
     }
@@ -1147,9 +1152,14 @@ function updateMachine(dt) {
 function updateDigging(dt){
  if(!(actions.dig||keys[' ']) || actions.dump||keys.x || openingDown()>.30)return;
  let dug=0;
- nearby(tip.x,tip.z,.75,(i,w)=>{
+ // Sample the cutting edge and the open mouth, not the back of the shell.
+ const mouth=bucket.localToWorld(new T.Vector3(0,-.72,.36));
+ const candidates=new Map();
+ for(const x of [-.43,0,.43]){const edge=bucket.localToWorld(new T.Vector3(x,-.98,.60));nearby(edge.x,edge.z,.75,(i,w)=>{const prev=candidates.get(i);if(!prev||w>prev.w)candidates.set(i,{w,y:edge.y});});}
+ nearby(mouth.x,mouth.z,.55,(i,w)=>{const prev=candidates.get(i);if(!prev||w>prev.w)candidates.set(i,{w,y:mouth.y});});
+ candidates.forEach(({w,y},i)=>{
   const h=heights[i], floor=Math.max(BASE,assisted&&stakes.length===2?target(pos.getX(i),pos.getZ(i)):BASE);
-  if(tip.y>h+.20||tip.y<h-.8)return;
+  if(y>h+.20||y<h-1.05)return;
   let wanted=Math.max(0,Math.min((h-floor)*AREA,dt*DIG_SPEED*w*AREA));
   const density=soilVolume[i]>1e-10?soilMass[i]/soilVolume[i]:NAT;
   let v=Math.min(wanted,soilVolume[i],Math.max(0,CAPACITY*LOOSE-bucketMass)/density);
@@ -1353,7 +1363,7 @@ updateCamera();
 requestAnimationFrame(loop);
 // ==========================================
 // RECONSTRUÇÃO — OPERAÇÃO AURORA
-// VERSÃO 0.5.2
+// VERSÃO 0.5.3
 // ==========================================
 </script>
 </body>
