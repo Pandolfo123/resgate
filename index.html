@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>RECONSTRUÇÃO v0.5.0 — Operação Aurora</title>
+<title>RECONSTRUÇÃO v0.5.2 — Operação Aurora</title>
 <style>
 * {
     box-sizing: border-box;
@@ -421,7 +421,7 @@ article button {
             e restabeleça o acesso à comunidade.
         </p>
         <button id="startGame">Iniciar operação</button>
-        <div id="version">PROTÓTIPO · VERSÃO 0.5.0</div>
+        <div id="version">PROTÓTIPO · VERSÃO 0.5.2</div>
     </article>
 </div>
 <div id="pauseOverlay">
@@ -1042,7 +1042,24 @@ function updateCamera() {
 // ==========================================
 // MOVIMENTO DA ESCAVADEIRA
 // ==========================================
+
+// Simplified contact geometry; open bed remains accessible from above.
+function vehicleOverlap(){
+ const a={x:rig.position.x,z:rig.position.z,h:heading,w:1.38,l:1.6},b={x:truck.position.x,z:truck.position.z,h:truckHeading,w:1.4,l:3.15};
+ const axes=o=>[[Math.cos(o.h),-Math.sin(o.h)],[Math.sin(o.h),Math.cos(o.h)]];
+ const A=axes(a),B=axes(b);for(const u of [...A,...B]){const dot=v=>Math.abs(v[0]*u[0]+v[1]*u[1]);if(Math.abs((a.x-b.x)*u[0]+(a.z-b.z)*u[1])>=a.w*dot(A[0])+a.l*dot(A[1])+b.w*dot(B[0])+b.l*dot(B[1]))return false;}return true;
+}
+const contactSamples=[];for(const x of [-.65,0,.65])for(const [z,y] of profile)contactSamples.push(new T.Vector3(x,y,z));
+for(const x of [-.52,0,.52])contactSamples.push(new T.Vector3(x,-1.04,.67));
+function truckSolid(p){const q=truck.worldToLocal(p.clone());const inside=(v,x,y,z,w,h,d)=>Math.abs(v.x-x)<w/2+.035&&Math.abs(v.y-y)<h/2+.035&&Math.abs(v.z-z)<d/2+.035;
+ if(inside(q,0,.85,0,2.35,.45,6.2)||inside(q,0,1.85,-2.15,2.3,1.65,1.8))return true;
+ const r=bed.worldToLocal(p.clone());return inside(r,0,0,-2.125,2.35,.18,4.25)||inside(r,-1.12,.59,-2.125,.12,1.12,4.25)||inside(r,1.12,.59,-2.125,.12,1.12,4.25)||inside(r,0,.59,-4.19,2.35,1.12,.12)||inside(gate.worldToLocal(p.clone()),0,-.56,0,2.35,1.12,.12);
+}
+function bucketContact(){scene.updateMatrixWorld(true);let depth=0,solid=false;for(const v of contactSamples){const p=bucket.localToWorld(v.clone());depth=Math.max(depth,heightAt(p.x,p.z)-p.y);solid=solid||truckSolid(p);}return {depth,solid};}
+function pushBucketSoil(dt,dx,dz){let changed=false;const speed=Math.hypot(dx,dz);for(const v of contactSamples.filter((_,i)=>i%3===0)){const p=bucket.localToWorld(v.clone());if(p.y>heightAt(p.x,p.z)+.12)continue;nearby(p.x,p.z,.55,(i,w)=>{if(soilVolume[i]<=0)return;const old=soilVolume[i],min=soilMass[i]/MAX_DENSITY;soilVolume[i]=Math.max(min,old-(old-min)*Math.min(.2,dt*2*w));if(old!==soilVolume[i]){syncSoil(i);changed=true;}if(speed>.0001){const ns=[i-1,i+1,i-N-1,i+N+1];const j=ns.reduce((a,b)=>((pos.getX(b)-pos.getX(i))*dx+(pos.getZ(b)-pos.getZ(i))*dz)>((pos.getX(a)-pos.getX(i))*dx+(pos.getZ(a)-pos.getZ(i))*dz)?b:a);changed=transfer(i,j,Math.min(soilVolume[i],speed*AREA*w*.35))||changed;}});}if(changed)refresh();}
+
 function updateMachine(dt) {
+ const old={x:rig.position.x,z:rig.position.z,h:heading,s:swing,b:boomAngle,t:stickAngle,c:bucketAngle};const before=bucketContact();const oldTip=bucket.localToWorld(new T.Vector3(0,-.98,.56));
     const steering = clamp(
         -drive.x +
         (keys.q || keys.arrowleft ? 1 : 0) -
@@ -1068,6 +1085,7 @@ function updateMachine(dt) {
     rig.position.z = clamp(
         rig.position.z, -35, 35
     );
+    if(vehicleOverlap()){rig.position.x=old.x;rig.position.z=old.z;heading=old.h;rig.rotation.y=heading;}
     compactTracks(dt,Math.max(Math.abs(throttle),Math.abs(steering)));
     const c=Math.cos(heading), sn=Math.sin(heading);
     function support(x,z){return heightAt(rig.position.x+x*c+z*sn,rig.position.z-x*sn+z*c);}
@@ -1110,6 +1128,13 @@ function updateMachine(dt) {
     stick.rotation.x = stickAngle;
     bucket.rotation.x = bucketAngle;
     scene.updateMatrixWorld(true);
+    const after=bucketContact();const nextTip=bucket.localToWorld(new T.Vector3(0,-.98,.56));
+    if(!after.solid && after.depth>.015 && !(actions.dig||keys[' ']))pushBucketSoil(dt,nextTip.x-oldTip.x,nextTip.z-oldTip.z);
+    const contact=bucketContact();const digging=!!(actions.dig||keys[' '])&&openingDown()<=.30;
+    if((contact.solid&&!before.solid)||contact.depth>Math.max(before.depth+.005,digging?.16:.035)){
+      rig.position.x=old.x;rig.position.z=old.z;heading=old.h;swing=old.s;boomAngle=old.b;stickAngle=old.t;bucketAngle=old.c;
+      rig.rotation.y=heading;turret.rotation.y=swing;boom.rotation.x=boomAngle;stick.rotation.x=stickAngle;bucket.rotation.x=bucketAngle;scene.updateMatrixWorld(true);
+    }
     tip.copy(
         bucket.localToWorld(
             new T.Vector3(0, -.98, .56)
@@ -1155,11 +1180,34 @@ function selectVehicle(){if(!started||paused||ui('settings').style.display==='bl
 ui('vehicleSwitch').onclick=selectVehicle;
 window.addEventListener('keydown',e=>{if(e.key.toLowerCase()==='v'&&!e.repeat)selectVehicle();});
 function depositTruckSoil(x,z,m){const pts=[];let sum=0;nearby(x,z,1.25,(i,w)=>{pts.push([i,w]);sum+=w;});if(!sum)return 0;let rem=m;pts.forEach(([i,w],j)=>{const a=j===pts.length-1?rem:m*w/sum;rem-=a;soilMass[i]+=a;soilVolume[i]+=a/LOOSE;syncSoil(i);});refresh();return m;}
-function updateTruck(dt){if(activeVehicle){const throttle=clamp(-drive.y+(keys.z||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0),-1,1);const steer=clamp(-drive.x+(keys.q||keys.arrowleft?1:0)-(keys.d||keys.arrowright?1:0),-1,1);truckSpeed=T.MathUtils.lerp(truckSpeed,throttle*(bedAngle>.15?1.5:throttle<0?3:7),Math.min(1,dt*3));truckHeading+=steer*truckSpeed*dt*.22;truck.rotation.y=truckHeading;const nx=clamp(truck.position.x-Math.sin(truckHeading)*truckSpeed*dt,-20,20),nz=clamp(truck.position.z-Math.cos(truckHeading)*truckSpeed*dt,-35,35);if(Math.hypot(nx-rig.position.x,nz-rig.position.z)>3){truck.position.x=nx;truck.position.z=nz;}bedAngle=clamp(bedAngle+((actions.dump||keys.x?1:0)-(actions.dig||keys[' ']?1:0))*dt*.45,0,1.05);}
-truck.position.y=heightAt(truck.position.x,truck.position.z);bed.rotation.x=bedAngle;gate.rotation.x=-clamp((bedAngle-.2)*2,0,1.4);truck.updateWorldMatrix(true,true);
-if(bedAngle>.38&&truckMass>0){const p=bed.localToWorld(new T.Vector3(0,.15,.5));truckMass-=depositTruckSoil(p.x,p.z,Math.min(truckMass,LOOSE*3*dt*(bedAngle-.38)/.67));}
+function updateTruck(dt){if(activeVehicle){const throttle=clamp(-drive.y+(keys.z||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0),-1,1);const steer=clamp(-drive.x+(keys.q||keys.arrowleft?1:0)-(keys.d||keys.arrowright?1:0),-1,1);truckSpeed=T.MathUtils.lerp(truckSpeed,throttle*(bedAngle>.15?1.5:throttle<0?3:7),Math.min(1,dt*3));const oldX=truck.position.x,oldZ=truck.position.z,oldH=truckHeading;const oldContact=bucketContact();truckHeading+=steer*truckSpeed*dt*.22;truck.rotation.y=truckHeading;const nx=clamp(truck.position.x-Math.sin(truckHeading)*truckSpeed*dt,-20,20),nz=clamp(truck.position.z-Math.cos(truckHeading)*truckSpeed*dt,-35,35);truck.position.x=nx;truck.position.z=nz;if(vehicleOverlap()||(bucketContact().solid&&!oldContact.solid)){truck.position.x=oldX;truck.position.z=oldZ;truckHeading=oldH;truck.rotation.y=oldH;truckSpeed=0;}bedAngle=clamp(bedAngle+((actions.dump||keys.x?1:0)-(actions.dig||keys[' ']?1:0))*dt*.45,0,1.05);}
+updateTruckGround(dt);bed.rotation.x=bedAngle;gate.rotation.x=-clamp((bedAngle-.2)*2,0,1.4);truck.updateWorldMatrix(true,true);
+if(bedAngle>.38&&truckMass>0){const p=bed.localToWorld(new T.Vector3(0,.15,.5));const dropped=depositTruckSoil(p.x,p.z,Math.min(truckMass,LOOSE*3*dt*(bedAngle-.38)/.67));truckMass-=dropped;emitEarth(p,dropped,false);}
 truckCargo.visible=truckMass>.01;truckCargo.scale.y=Math.max(.001,truckMass/(TRUCK_CAP*LOOSE));truckCargo.position.y=.1+.5*truckCargo.scale.y;
 }
+
+// Wheel contact, load-dependent pressure and conservative soil redistribution.
+let wheelClock=0;
+const wheelContacts=[-1.16,1.16].flatMap(x=>[-2.15,.9,2.05].map(z=>({x,z})));
+function updateTruckGround(dt){
+ const c=Math.cos(truckHeading),s=Math.sin(truckHeading),x=truck.position.x,z=truck.position.z;
+ const samples=wheelContacts.map(w=>({...w,wx:x+w.x*c+w.z*s,wz:z-w.x*s+w.z*c}));
+ wheelClock+=dt;
+ if(wheelClock>=.1){const elapsed=wheelClock;wheelClock=0;let changed=false;const pressure=(12000+truckMass)/12000;const activity=Math.min(1,Math.abs(truckSpeed)/3);
+ for(const w of samples)nearby(w.wx,w.wz,.65,(i,k)=>{if(soilMass[i]<=0)return;const old=soilVolume[i],min=soilMass[i]/MAX_DENSITY;soilVolume[i]=Math.max(min,old-(old-min)*(1-Math.exp(-elapsed*pressure*(2+5*activity)*k)));if(old-soilVolume[i]>1e-9){syncSoil(i);changed=true;}const ns=[i-1,i+1,i-N-1,i+N+1],low=ns.reduce((a,b)=>heights[a]<heights[b]?a:b);const excess=heights[i]-heights[low]-.10;if(excess>0&&activity>.02)changed=transfer(i,low,excess*AREA*Math.min(.35,elapsed*pressure*activity*2)*k)||changed;});if(changed)refresh();}
+ for(const w of samples)w.h=heightAt(w.wx,w.wz);
+ const avg=a=>a.reduce((v,w)=>v+w.h,0)/a.length;
+ const front=avg(samples.filter(w=>w.z<0)),rear=avg(samples.filter(w=>w.z>0)),left=avg(samples.filter(w=>w.x<0)),right=avg(samples.filter(w=>w.x>0));
+ truck.rotation.order='YXZ';truck.rotation.y=truckHeading;truck.rotation.x=-Math.atan2(rear-front,3.625);truck.rotation.z=Math.atan2(right-left,2.32);
+ truck.position.y=avg(samples)-Math.sin(truck.rotation.x)*(.9+2.05-2.15)/3;
+}
+// Bounded visual-only clods; the existing mass ledger remains authoritative.
+const earthPool=[];const earthGeo=new T.IcosahedronGeometry(1,0);const earthMat=mat(0x90603b);
+for(let i=0;i<180;i++){const mesh=new T.Mesh(earthGeo,earthMat);mesh.visible=false;scene.add(mesh);earthPool.push({mesh,v:new T.Vector3(),life:0,truck:false});}
+let earthCredit=[0,0];
+function emitEarth(p,m,toTruck){if(m<=0)return;const k=Number(toTruck);earthCredit[k]+=m/2.5;let count=Math.min(20,Math.floor(earthCredit[k]));earthCredit[k]-=count;while(count--){const a=earthPool.find(a=>a.life<=0);if(!a)break;a.life=3;a.truck=toTruck;a.mesh.visible=true;a.mesh.position.copy(p);a.mesh.position.x+=(Math.random()-.5)*.65;a.mesh.position.z+=(Math.random()-.5)*.25;a.mesh.scale.setScalar(.045+Math.random()*.085);a.v.set((Math.random()-.5)*.65,-.35-Math.random()*.5,(Math.random()-.5)*.65);}}
+function updateEarth(dt){for(const a of earthPool){if(a.life<=0)continue;a.life-=dt;a.v.y-=9.81*dt;a.mesh.position.addScaledVector(a.v,dt);a.mesh.rotation.x+=dt*3;const p=a.mesh.position;let hit=p.y<=heightAt(p.x,p.z);if(a.truck){const q=bed.worldToLocal(p.clone());if(Math.abs(q.x)<1.12&&q.z<0&&q.z>-4.25&&q.y<=.18+truckMass/(TRUCK_CAP*LOOSE))hit=true;}if(hit||a.life<=0){a.life=0;a.mesh.visible=false;}}}
+
 function truckReceive(p,m){if(bedAngle>.12)return 0;bed.updateWorldMatrix(true,false);const q=bed.worldToLocal(p.clone());if(Math.abs(q.x)>1.08||q.z>-.12||q.z< -4.12||q.y<1.15)return 0;const accepted=Math.min(m,Math.max(0,TRUCK_CAP*LOOSE-truckMass));truckMass+=accepted;return accepted;}
 
 function updateDumping(dt){
@@ -1172,7 +1220,7 @@ function updateDumping(dt){
  if(!sum)return;
  const mass=Math.min(bucketMass,LOOSE*1.2*flow*flow*dt);const received=truckReceive(tip,mass);const groundMass=mass-received;let remaining=groundMass;
  for(let j=0;j<points.length;j++){const [i,w]=points[j];const m=j===points.length-1?remaining:groundMass*w/sum;remaining-=m;soilMass[i]+=m;soilVolume[i]+=m/LOOSE;syncSoil(i);}
- bucketMass-=mass;load=bucketMass/LOOSE;refresh();notify(received>0?'Carregando caminhão…':'Descarregando…');
+ emitEarth(tip,received,true);emitEarth(tip,groundMass,false);bucketMass-=mass;load=bucketMass/LOOSE;refresh();notify(received>0?'Carregando caminhão…':'Descarregando…');
 }
 // Conservative transfer of mobile soil, including its current volume.
 function transfer(i,j,v){v=Math.min(v,soilVolume[i]);if(v<=1e-10)return false;const m=soilMass[i]*v/soilVolume[i];soilMass[i]-=m;soilVolume[i]-=v;soilMass[j]+=m;soilVolume[j]+=v;syncSoil(i);syncSoil(j);return true;}
@@ -1277,6 +1325,7 @@ function loop(ms) {
         if(activeVehicle){bucket.updateWorldMatrix(true,false);}
         updateDumping(dt);
         settleSoil(dt);
+        updateEarth(dt);
         auditSoil(dt);
         updateMission();
         updateHUD(dt);
@@ -1304,7 +1353,7 @@ updateCamera();
 requestAnimationFrame(loop);
 // ==========================================
 // RECONSTRUÇÃO — OPERAÇÃO AURORA
-// VERSÃO 0.5.0
+// VERSÃO 0.5.2
 // ==========================================
 </script>
 </body>
