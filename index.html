@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>RECONSTRUÇÃO v0.5.5 — Operação Aurora</title>
+<title>RECONSTRUÇÃO v0.5.6 — Operação Aurora</title>
 <style>
 * {
     box-sizing: border-box;
@@ -421,7 +421,7 @@ article button {
             e restabeleça o acesso à comunidade.
         </p>
         <button id="startGame">Iniciar operação</button>
-        <div id="version">PROTÓTIPO · VERSÃO 0.5.5</div>
+        <div id="version">PROTÓTIPO · VERSÃO 0.5.6</div>
     </article>
 </div>
 <div id="pauseOverlay">
@@ -1060,13 +1060,27 @@ function bucketContact(){scene.updateMatrixWorld(true);let depth=0,shellDepth=0,
 function pushBucketSoil(dt,dx,dz){let changed=false;const speed=Math.hypot(dx,dz);for(const v of contactSamples.filter((_,i)=>i%3===0)){const p=bucket.localToWorld(v.clone());if(p.y>heightAt(p.x,p.z)+.12)continue;nearby(p.x,p.z,.55,(i,w)=>{if(soilVolume[i]<=0)return;const old=soilVolume[i],min=soilMass[i]/MAX_DENSITY;soilVolume[i]=Math.max(min,old-(old-min)*Math.min(.2,dt*2*w));if(old!==soilVolume[i]){syncSoil(i);changed=true;}if(speed>.0001){const ns=[i-1,i+1,i-N-1,i+N+1];const j=ns.reduce((a,b)=>((pos.getX(b)-pos.getX(i))*dx+(pos.getZ(b)-pos.getZ(i))*dz)>((pos.getX(a)-pos.getX(i))*dx+(pos.getZ(a)-pos.getZ(i))*dz)?b:a);changed=transfer(i,j,Math.min(soilVolume[i],speed*AREA*w*.35))||changed;}});}if(changed)refresh();}
 
 let hydraulicDemand=0, hydraulicLimit=false, actualSpeed=0, excavatorSpeed=0;
-function driveResponse(current, throttle, maxSpeed, vehicle, yaw, massRatio, dt){
+// Shared approximate vehicle physics, SI units.
+const VEHICLE_PHYSICS={excavator:{mass:18000,power:105000,traction:.72,hydraulicForce:85000,accel:1.5,brake:3.5},truck:{mass:12000,power:180000,traction:.48,hydraulicForce:65000,accel:1.5,brake:3.5}};
+const G=9.81;
+function soilResistance(){
+ const cells=new Map();
+ for(const v of contactSamples){const p=bucket.localToWorld(v.clone());nearby(p.x,p.z,.65,(i,w)=>{const depth=Math.max(0,heights[i]-p.y);if(depth<=0)return;const previous=cells.get(i)||0;cells.set(i,Math.max(previous,depth*w));});}
+ let force=0;
+ for(const [i,d] of cells){const loose=Math.min(soilVolume[i],d*AREA);const dense=Math.max(0,d*AREA-loose);const density=soilVolume[i]>1e-9?soilMass[i]/soilVolume[i]:LOOSE;const comp=clamp((density-LOOSE)/(MAX_DENSITY-LOOSE),0,1);force+=G*(loose*density*(.55+comp*1.4)+dense*NAT*3);}
+ return force;
+}
+function driveResponse(current, throttle, maxSpeed, vehicle, yaw, payload, dt, spec, resistance=0){
  const dx=-Math.sin(yaw), dz=-Math.cos(yaw), x=vehicle.position.x,z=vehicle.position.z;
  const grade=(heightAt(x+dx*1.5,z+dz*1.5)-heightAt(x-dx*1.5,z-dz*1.5))/3;
- const uphill=grade*Math.sign(throttle);const loadFactor=1+massRatio;
- const target=throttle*maxSpeed*clamp(1-uphill*1.8,.15,1.15)/Math.sqrt(loadFactor);
+ const uphill=grade*Math.sign(throttle), mass=spec.mass+payload, loadFactor=mass/spec.mass;
+ const available=Math.min(spec.traction*mass*G, spec.power/Math.max(.7,Math.abs(current)));
+ const required=Math.max(0,mass*G*uphill/Math.sqrt(1+grade*grade))+resistance;
+ const grip=clamp(1-required/Math.max(1,available),0,1);
+ const target=throttle*maxSpeed*clamp(1-uphill*1.8,.15,1.15)/Math.sqrt(loadFactor)* (resistance>0?grip:required>=available?0:1);
  const braking=!throttle||current*target<0||Math.abs(target)<Math.abs(current);
- const rate=(braking?3.5:1.5)/loadFactor*clamp(1-uphill,.35,1.3);
+ const rate=(braking?spec.brake:spec.accel)/loadFactor*clamp(1-uphill,.35,1.3)*(braking?1:grip);
+ vehicle.userData.slip=!!throttle&&required>=available;
  return current+clamp(target-current,-rate*dt,rate*dt);
 }
 function updateMachine(dt) {
@@ -1087,7 +1101,7 @@ function updateMachine(dt) {
     );
     heading += steering * dt * TURN_SPEED;
     rig.rotation.y = heading;
-    excavatorSpeed=driveResponse(excavatorSpeed,throttle,DRIVE_SPEED,rig,heading,bucketMass/18000,dt);
+    excavatorSpeed=driveResponse(excavatorSpeed,throttle,DRIVE_SPEED,rig,heading,bucketMass,dt,VEHICLE_PHYSICS.excavator,before.depth>0?soilResistance():0);
     const velocity = excavatorSpeed * dt;
     rig.position.x -= Math.sin(heading) * velocity;
     rig.position.z -= Math.cos(heading) * velocity;
@@ -1136,7 +1150,7 @@ function updateMachine(dt) {
     );
     const curl = Number(!!(actions.dig || keys[' '])) - Number(!!(actions.dump || keys.x));
     const scooping=curl>0;
-    const resistance=1;
+    const resistance=scooping?1:clamp(1-soilResistance()/VEHICLE_PHYSICS.excavator.hydraulicForce,.1,1);
     bucketAngle = clamp(bucketAngle - curl * dt * .85 * resistance, -0.85, 1.65);
     boom.rotation.x = boomAngle;
     stick.rotation.x = stickAngle;
@@ -1146,13 +1160,14 @@ function updateMachine(dt) {
     if(!after.solid && after.depth>.015 && !(actions.dig||keys[' ']))pushBucketSoil(dt,nextTip.x-oldTip.x,nextTip.z-oldTip.z);
     const contact=bucketContact();const digging=scooping;
     // During a cut, the lip enters the soil; the rear shell retains a finite resistance limit.
-    const soilBlocked=!digging && contact.depth>Math.max(before.depth+.005,.035);
+    const soilForce=soilResistance();
+    const soilBlocked=!digging && contact.depth>Math.max(before.depth+.005,.035) && soilForce>=VEHICLE_PHYSICS.excavator.hydraulicForce;
     hydraulicLimit=(contact.solid&&!before.solid)||soilBlocked||(curl>0&&bucketAngle<=-.85)||(curl<0&&bucketAngle>=1.65);
     hydraulicDemand=hydraulicLimit?1:Math.min(.95,.18+Math.max(0,contact.depth)*.65+bucketMass/(CAPACITY*LOOSE)*.25);
     const payload=clamp(bucketMass/(CAPACITY*LOOSE),0,1);
     const holding=.06+payload*(.12+.12*Math.abs(Math.cos(boomAngle)));
     const moving=!!(curl||boomControl||stickControl||rotation);
-    hydraulicDemand=hydraulicLimit?1:clamp(holding+(moving?.14+.30*payload+.65*Math.max(0,contact.depth):0),0,1);
+    hydraulicDemand=hydraulicLimit?1:clamp(holding+(moving?.14+.30*payload+soilForce/VEHICLE_PHYSICS.excavator.hydraulicForce:0),0,1);
     if((contact.solid&&!before.solid)||soilBlocked){
       rig.position.x=old.x;rig.position.z=old.z;heading=old.h;swing=old.s;boomAngle=old.b;stickAngle=old.t;bucketAngle=old.c;
       rig.rotation.y=heading;turret.rotation.y=swing;boom.rotation.x=boomAngle;stick.rotation.x=stickAngle;bucket.rotation.x=bucketAngle;scene.updateMatrixWorld(true);
@@ -1209,7 +1224,7 @@ function selectVehicle(){if(!started||paused||ui('settings').style.display==='bl
 ui('vehicleSwitch').onclick=selectVehicle;
 window.addEventListener('keydown',e=>{if(e.key.toLowerCase()==='v'&&!e.repeat)selectVehicle();});
 function depositTruckSoil(x,z,m){const pts=[];let sum=0;nearby(x,z,1.25,(i,w)=>{pts.push([i,w]);sum+=w;});if(!sum)return 0;let rem=m;pts.forEach(([i,w],j)=>{const a=j===pts.length-1?rem:m*w/sum;rem-=a;soilMass[i]+=a;soilVolume[i]+=a/LOOSE;syncSoil(i);});refresh();return m;}
-function updateTruck(dt){if(activeVehicle){const throttle=clamp(-drive.y+(keys.z||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0),-1,1);const steer=clamp(-drive.x+(keys.q||keys.arrowleft?1:0)-(keys.d||keys.arrowright?1:0),-1,1);truckSpeed=driveResponse(truckSpeed,throttle,bedAngle>.15?1.5:throttle<0?3:7,truck,truckHeading,truckMass/12000,dt);const oldX=truck.position.x,oldZ=truck.position.z,oldH=truckHeading;const oldContact=bucketContact();truckHeading+=steer*truckSpeed*dt*.22;truck.rotation.y=truckHeading;const nx=clamp(truck.position.x-Math.sin(truckHeading)*truckSpeed*dt,-20,20),nz=clamp(truck.position.z-Math.cos(truckHeading)*truckSpeed*dt,-35,35);truck.position.x=nx;truck.position.z=nz;if(vehicleOverlap()||(bucketContact().solid&&!oldContact.solid)){truck.position.x=oldX;truck.position.z=oldZ;truckHeading=oldH;truck.rotation.y=oldH;truckSpeed=0;}bedAngle=clamp(bedAngle+((actions.dump||keys.x?1:0)-(actions.dig||keys[' ']?1:0))*dt*.45,0,1.05);}
+function updateTruck(dt){if(activeVehicle){const throttle=clamp(-drive.y+(keys.z||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0),-1,1);const steer=clamp(-drive.x+(keys.q||keys.arrowleft?1:0)-(keys.d||keys.arrowright?1:0),-1,1);truckSpeed=driveResponse(truckSpeed,throttle,bedAngle>.15?1.5:throttle<0?3:7,truck,truckHeading,truckMass,dt,VEHICLE_PHYSICS.truck);const oldX=truck.position.x,oldZ=truck.position.z,oldH=truckHeading;const oldContact=bucketContact();truckHeading+=steer*truckSpeed*dt*.22;truck.rotation.y=truckHeading;const nx=clamp(truck.position.x-Math.sin(truckHeading)*truckSpeed*dt,-20,20),nz=clamp(truck.position.z-Math.cos(truckHeading)*truckSpeed*dt,-35,35);truck.position.x=nx;truck.position.z=nz;if(vehicleOverlap()||(bucketContact().solid&&!oldContact.solid)){truck.position.x=oldX;truck.position.z=oldZ;truckHeading=oldH;truck.rotation.y=oldH;truckSpeed=0;}bedAngle=clamp(bedAngle+((actions.dump||keys.x?1:0)-(actions.dig||keys[' ']?1:0))*dt*.45,0,1.05);}
 updateTruckGround(dt);bed.rotation.x=bedAngle;gate.rotation.x=-clamp((bedAngle-.2)*2,0,1.4);truck.updateWorldMatrix(true,true);
 if(bedAngle>.38&&truckMass>0){const p=bed.localToWorld(new T.Vector3(0,.15,.5));const dropped=depositTruckSoil(p.x,p.z,Math.min(truckMass,LOOSE*3*dt*(bedAngle-.38)/.67));truckMass-=dropped;emitEarth(p,dropped,false);}
 truckCargo.visible=truckMass>.01;truckCargo.scale.y=Math.max(.001,truckMass/(TRUCK_CAP*LOOSE));truckCargo.position.y=.1+.5*truckCargo.scale.y;
@@ -1391,7 +1406,7 @@ updateCamera();
 requestAnimationFrame(loop);
 // ==========================================
 // RECONSTRUÇÃO — OPERAÇÃO AURORA
-// VERSÃO 0.5.5
+// VERSÃO 0.5.6
 // ==========================================
 </script>
 </body>
