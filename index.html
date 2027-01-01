@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>RECONSTRUÇÃO v0.4.1 — Operação Aurora</title>
+<title>RECONSTRUÇÃO v0.4.2 — Operação Aurora</title>
 <style>
 * {
     box-sizing: border-box;
@@ -361,7 +361,7 @@ article button {
             <br><br>
             Joystick esquerdo: condução.
             <br>
-            Joystick direito: braço hidráulico.
+            Joystick direito: braço hidráulico.<br>FECHAR / ABRIR: rotação contínua da caçamba; solte para manter o ângulo. A terra cai conforme a inclinação.
             <br>
             Setas curvas: rotação da cabine.
             <br><br>
@@ -388,8 +388,8 @@ article button {
         <button id="rotateRight">↷</button>
     </div>
     <div id="actionControls">
-        <button id="digButton">ESCAVAR</button>
-        <button id="dumpButton">DESCARGA</button>
+        <button id="digButton">FECHAR</button>
+        <button id="dumpButton">ABRIR</button>
     </div>
     <div id="bucketPanel">
         <div id="bucketLabel">
@@ -421,7 +421,7 @@ article button {
             e restabeleça o acesso à comunidade.
         </p>
         <button id="startGame">Iniciar operação</button>
-        <div id="version">PROTÓTIPO · VERSÃO 0.4.1</div>
+        <div id="version">PROTÓTIPO · VERSÃO 0.4.2</div>
     </article>
 </div>
 <div id="pauseOverlay">
@@ -702,6 +702,9 @@ const shellGeo=new T.BufferGeometry();shellGeo.setAttribute('position',new T.Flo
 for(let i=0;i<5;i++)box(.14,.12,.23,steel,-.52+i*.26,-.98,.56,bucket);
 const cargo=box(1.16,.65,.85,soil,0,-.65,.02,bucket);cargo.visible=false;
 const tip = new T.Vector3();
+const opening = new T.Vector3();
+const bucketWorld = new T.Quaternion();
+function openingDown(){bucket.getWorldQuaternion(bucketWorld);return -opening.set(0,.44,.90).normalize().applyQuaternion(bucketWorld).y;}
 let heading = 0;
 let swing = 0;
 let boomAngle = .55;
@@ -1099,16 +1102,8 @@ function updateMachine(dt) {
         -1.7,
         .2
     );
-    let bucketTarget = load > .01 ? -1.35 : .15;
-    if (actions.dig || keys[' '])
-        bucketTarget = -1.35;
-    if (actions.dump || keys.x)
-        bucketTarget = .65;
-    bucketAngle = T.MathUtils.lerp(
-        bucketAngle,
-        bucketTarget,
-        Math.min(dt * 5, 1)
-    );
+    const curl = Number(!!(actions.dig || keys[' '])) - Number(!!(actions.dump || keys.x));
+    bucketAngle = clamp(bucketAngle - curl * dt * .85, -0.85, 1.65);
     boom.rotation.x = boomAngle;
     stick.rotation.x = stickAngle;
     bucket.rotation.x = bucketAngle;
@@ -1123,7 +1118,7 @@ function updateMachine(dt) {
 // SISTEMA DE ESCAVAÇÃO
 // ==========================================
 function updateDigging(dt){
- if(!(actions.dig||keys[' ']) || actions.dump||keys.x)return;
+ if(!(actions.dig||keys[' ']) || actions.dump||keys.x || openingDown()>.30)return;
  let dug=0;
  nearby(tip.x,tip.z,.75,(i,w)=>{
   const h=heights[i], floor=Math.max(BASE,assisted&&stakes.length===2?target(pos.getX(i),pos.getZ(i)):BASE);
@@ -1139,12 +1134,14 @@ function updateDigging(dt){
  if(dug){refresh();notify('Escavando…');}else notify(load>=CAPACITY-.001?'Caçamba cheia.':'Aproxime a caçamba do solo.');
 }
 function updateDumping(dt){
- if(!(actions.dump||keys.x)||bucketMass<=0)return;
- if(bucketAngle<.1||tip.y<heightAt(tip.x,tip.z)-.15)return;
+ if(bucketMass<=0)return;
+ const down=openingDown();
+ const flow=clamp((down-.30)/.70,0,1);
+ if(flow<=0||tip.y<heightAt(tip.x,tip.z)-.15)return;
  const points=[];let sum=0;
  nearby(tip.x,tip.z,.95,(i,w)=>{points.push([i,w]);sum+=w;});
  if(!sum)return;
- const mass=Math.min(bucketMass,LOOSE*2.5*dt);let remaining=mass;
+ const mass=Math.min(bucketMass,LOOSE*1.2*flow*flow*dt);let remaining=mass;
  for(let j=0;j<points.length;j++){const [i,w]=points[j];const m=j===points.length-1?remaining:mass*w/sum;remaining-=m;soilMass[i]+=m;soilVolume[i]+=m/LOOSE;syncSoil(i);}
  bucketMass-=mass;load=bucketMass/LOOSE;refresh();notify('Descarregando…');
 }
@@ -1228,7 +1225,7 @@ function updateHUD(dt) {
 // LOOP PRINCIPAL
 // ==========================================
 const defaults={mode:'Automático',quality:1,shadows:true,sensitivity:1,volume:70,bindings:{}};let settings={...defaults};try{settings={...defaults,...JSON.parse(localStorage.getItem('aurora03')||'{}')}}catch(e){}
-const labels={z:'Avançar',s:'Recuar',q:'Esquerda',d:'Direita',a:'Girar cabine esquerda',e:'Girar cabine direita',r:'Subir braço',f:'Baixar braço',t:'Braço interno',g:'Braço externo',' ':'Escavar',x:'Descarga',c:'Câmera'};
+const labels={z:'Avançar',s:'Recuar',q:'Esquerda',d:'Direita',a:'Girar cabine esquerda',e:'Girar cabine direita',r:'Subir braço',f:'Baixar braço',t:'Braço interno',g:'Braço externo',' ':'Fechar caçamba',x:'Abrir caçamba',c:'Câmera'};
 function mapped(k){return Object.keys(labels).find(a=>(settings.bindings[a]||a)===k)|| (settings.bindings[k]?'unbound':k);}
 function applySettings(){for(let k of ['mode','quality','shadows','sensitivity','volume']){let e=ui(k);if(e.type==='checkbox')e.checked=settings[k];else e.value=settings[k];}renderer.setPixelRatio(settings.quality);renderer.shadowMap.enabled=settings.shadows;let mobile=settings.mode==='Móvel'||settings.mode==='Automático'&&matchMedia('(pointer:coarse)').matches;for(let id of ['driveJoystick','armJoystick','rotationControls','actionControls'])ui(id).style.display=mobile?'':'none';try{localStorage.setItem('aurora03',JSON.stringify(settings))}catch(e){} }
 function bindingUI(){ui('bindings').replaceChildren();for(let k of Object.keys(labels)){let l=document.createElement('label'),b=document.createElement('button');l.textContent=labels[k]+' ';b.textContent=(settings.bindings[k]||k)===' '?'Espaço':(settings.bindings[k]||k).toUpperCase();b.onclick=()=>{b.textContent='Pressione uma tecla';b.onkeydown=e=>{e.preventDefault();e.stopPropagation();let v=e.key.toLowerCase();if(v==='escape'||Object.keys(labels).some(a=>a!==k&&(settings.bindings[a]||a)===v)){b.textContent='Tecla indisponível';return;}settings.bindings[k]=v;applySettings();bindingUI();};b.focus();};l.append(b);ui('bindings').append(l);}}
@@ -1277,7 +1274,7 @@ updateCamera();
 requestAnimationFrame(loop);
 // ==========================================
 // RECONSTRUÇÃO — OPERAÇÃO AURORA
-// VERSÃO 0.4.1
+// VERSÃO 0.4.2
 // ==========================================
 </script>
 </body>
