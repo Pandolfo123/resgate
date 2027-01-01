@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>RECONSTRUÇÃO v0.5.4 — Operação Aurora</title>
+<title>RECONSTRUÇÃO v0.5.5 — Operação Aurora</title>
 <style>
 * {
     box-sizing: border-box;
@@ -421,7 +421,7 @@ article button {
             e restabeleça o acesso à comunidade.
         </p>
         <button id="startGame">Iniciar operação</button>
-        <div id="version">PROTÓTIPO · VERSÃO 0.5.4</div>
+        <div id="version">PROTÓTIPO · VERSÃO 0.5.5</div>
     </article>
 </div>
 <div id="pauseOverlay">
@@ -1059,7 +1059,16 @@ function bucketContact(){scene.updateMatrixWorld(true);let depth=0,shellDepth=0,
  if(v.z<.40)shellDepth=Math.max(shellDepth,d);solid=solid||truckSolid(p);}return {depth,shellDepth,solid};}
 function pushBucketSoil(dt,dx,dz){let changed=false;const speed=Math.hypot(dx,dz);for(const v of contactSamples.filter((_,i)=>i%3===0)){const p=bucket.localToWorld(v.clone());if(p.y>heightAt(p.x,p.z)+.12)continue;nearby(p.x,p.z,.55,(i,w)=>{if(soilVolume[i]<=0)return;const old=soilVolume[i],min=soilMass[i]/MAX_DENSITY;soilVolume[i]=Math.max(min,old-(old-min)*Math.min(.2,dt*2*w));if(old!==soilVolume[i]){syncSoil(i);changed=true;}if(speed>.0001){const ns=[i-1,i+1,i-N-1,i+N+1];const j=ns.reduce((a,b)=>((pos.getX(b)-pos.getX(i))*dx+(pos.getZ(b)-pos.getZ(i))*dz)>((pos.getX(a)-pos.getX(i))*dx+(pos.getZ(a)-pos.getZ(i))*dz)?b:a);changed=transfer(i,j,Math.min(soilVolume[i],speed*AREA*w*.35))||changed;}});}if(changed)refresh();}
 
-let hydraulicDemand=0, hydraulicLimit=false, actualSpeed=0;
+let hydraulicDemand=0, hydraulicLimit=false, actualSpeed=0, excavatorSpeed=0;
+function driveResponse(current, throttle, maxSpeed, vehicle, yaw, massRatio, dt){
+ const dx=-Math.sin(yaw), dz=-Math.cos(yaw), x=vehicle.position.x,z=vehicle.position.z;
+ const grade=(heightAt(x+dx*1.5,z+dz*1.5)-heightAt(x-dx*1.5,z-dz*1.5))/3;
+ const uphill=grade*Math.sign(throttle);const loadFactor=1+massRatio;
+ const target=throttle*maxSpeed*clamp(1-uphill*1.8,.15,1.15)/Math.sqrt(loadFactor);
+ const braking=!throttle||current*target<0||Math.abs(target)<Math.abs(current);
+ const rate=(braking?3.5:1.5)/loadFactor*clamp(1-uphill,.35,1.3);
+ return current+clamp(target-current,-rate*dt,rate*dt);
+}
 function updateMachine(dt) {
  const old={x:rig.position.x,z:rig.position.z,h:heading,s:swing,b:boomAngle,t:stickAngle,c:bucketAngle};const before=bucketContact();const oldTip=bucket.localToWorld(new T.Vector3(0,-.98,.56));
     const steering = clamp(
@@ -1078,7 +1087,8 @@ function updateMachine(dt) {
     );
     heading += steering * dt * TURN_SPEED;
     rig.rotation.y = heading;
-    const velocity = throttle * dt * DRIVE_SPEED;
+    excavatorSpeed=driveResponse(excavatorSpeed,throttle,DRIVE_SPEED,rig,heading,bucketMass/18000,dt);
+    const velocity = excavatorSpeed * dt;
     rig.position.x -= Math.sin(heading) * velocity;
     rig.position.z -= Math.cos(heading) * velocity;
     rig.position.x = clamp(
@@ -1139,12 +1149,16 @@ function updateMachine(dt) {
     const soilBlocked=!digging && contact.depth>Math.max(before.depth+.005,.035);
     hydraulicLimit=(contact.solid&&!before.solid)||soilBlocked||(curl>0&&bucketAngle<=-.85)||(curl<0&&bucketAngle>=1.65);
     hydraulicDemand=hydraulicLimit?1:Math.min(.95,.18+Math.max(0,contact.depth)*.65+bucketMass/(CAPACITY*LOOSE)*.25);
-    if(!curl&&!boomControl&&!stickControl&&!rotation)hydraulicDemand=0;
+    const payload=clamp(bucketMass/(CAPACITY*LOOSE),0,1);
+    const holding=.06+payload*(.12+.12*Math.abs(Math.cos(boomAngle)));
+    const moving=!!(curl||boomControl||stickControl||rotation);
+    hydraulicDemand=hydraulicLimit?1:clamp(holding+(moving?.14+.30*payload+.65*Math.max(0,contact.depth):0),0,1);
     if((contact.solid&&!before.solid)||soilBlocked){
       rig.position.x=old.x;rig.position.z=old.z;heading=old.h;swing=old.s;boomAngle=old.b;stickAngle=old.t;bucketAngle=old.c;
       rig.rotation.y=heading;turret.rotation.y=swing;boom.rotation.x=boomAngle;stick.rotation.x=stickAngle;bucket.rotation.x=bucketAngle;scene.updateMatrixWorld(true);
     }
     actualSpeed=Math.hypot(rig.position.x-old.x,rig.position.z-old.z)/Math.max(dt,.001)*3.6;
+    if(Math.abs(velocity)>1e-6 && actualSpeed<Math.abs(excavatorSpeed)*3.6*.1)excavatorSpeed=0;
     tip.copy(
         bucket.localToWorld(
             new T.Vector3(0, -.98, .56)
@@ -1191,11 +1205,11 @@ const gate=new T.Group();bed.add(gate);gate.position.set(0,1.15,0);box(2.35,1.12
 const truckCargo=box(2.08,1,3.95,soil,0,.1,-2.125,bed);truckCargo.visible=false;
 const zone=new T.LineLoop(new T.BufferGeometry().setFromPoints([[-12,4],[-6,4],[-6,12],[-12,12]].map(([x,z])=>new T.Vector3(x,.07,z))),new T.LineBasicMaterial({color:0xffcf65}));scene.add(zone);
 const TRUCK_CAP=8;let truckMass=0,bedAngle=0,truckHeading=0,activeVehicle=0,truckSpeed=0;
-function selectVehicle(){if(!started||paused||ui('settings').style.display==='block'||ui('survey').style.display==='block')return;clearControls();truckSpeed=0;activeVehicle=1-activeVehicle;ui('vehicleSwitch').textContent=(activeVehicle?'Caminhão':'Escavadeira')+' · V';ui('digButton').textContent=activeVehicle?'BAIXAR':'FECHAR';ui('dumpButton').textContent=activeVehicle?'ELEVAR':'ABRIR';ui('armJoystick').style.visibility=ui('rotationControls').style.visibility=activeVehicle?'hidden':'visible';orbitYaw=(activeVehicle?truckHeading:heading)+.65;notify(activeVehicle?'Caminhão selecionado':'Escavadeira selecionada');}
+function selectVehicle(){if(!started||paused||ui('settings').style.display==='block'||ui('survey').style.display==='block')return;clearControls();truckSpeed=0;excavatorSpeed=0;actualSpeed=0;activeVehicle=1-activeVehicle;ui('vehicleSwitch').textContent=(activeVehicle?'Caminhão':'Escavadeira')+' · V';ui('digButton').textContent=activeVehicle?'BAIXAR':'FECHAR';ui('dumpButton').textContent=activeVehicle?'ELEVAR':'ABRIR';ui('armJoystick').style.visibility=ui('rotationControls').style.visibility=activeVehicle?'hidden':'visible';orbitYaw=(activeVehicle?truckHeading:heading)+.65;notify(activeVehicle?'Caminhão selecionado':'Escavadeira selecionada');}
 ui('vehicleSwitch').onclick=selectVehicle;
 window.addEventListener('keydown',e=>{if(e.key.toLowerCase()==='v'&&!e.repeat)selectVehicle();});
 function depositTruckSoil(x,z,m){const pts=[];let sum=0;nearby(x,z,1.25,(i,w)=>{pts.push([i,w]);sum+=w;});if(!sum)return 0;let rem=m;pts.forEach(([i,w],j)=>{const a=j===pts.length-1?rem:m*w/sum;rem-=a;soilMass[i]+=a;soilVolume[i]+=a/LOOSE;syncSoil(i);});refresh();return m;}
-function updateTruck(dt){if(activeVehicle){const throttle=clamp(-drive.y+(keys.z||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0),-1,1);const steer=clamp(-drive.x+(keys.q||keys.arrowleft?1:0)-(keys.d||keys.arrowright?1:0),-1,1);truckSpeed=T.MathUtils.lerp(truckSpeed,throttle*(bedAngle>.15?1.5:throttle<0?3:7),Math.min(1,dt*3));const oldX=truck.position.x,oldZ=truck.position.z,oldH=truckHeading;const oldContact=bucketContact();truckHeading+=steer*truckSpeed*dt*.22;truck.rotation.y=truckHeading;const nx=clamp(truck.position.x-Math.sin(truckHeading)*truckSpeed*dt,-20,20),nz=clamp(truck.position.z-Math.cos(truckHeading)*truckSpeed*dt,-35,35);truck.position.x=nx;truck.position.z=nz;if(vehicleOverlap()||(bucketContact().solid&&!oldContact.solid)){truck.position.x=oldX;truck.position.z=oldZ;truckHeading=oldH;truck.rotation.y=oldH;truckSpeed=0;}bedAngle=clamp(bedAngle+((actions.dump||keys.x?1:0)-(actions.dig||keys[' ']?1:0))*dt*.45,0,1.05);}
+function updateTruck(dt){if(activeVehicle){const throttle=clamp(-drive.y+(keys.z||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0),-1,1);const steer=clamp(-drive.x+(keys.q||keys.arrowleft?1:0)-(keys.d||keys.arrowright?1:0),-1,1);truckSpeed=driveResponse(truckSpeed,throttle,bedAngle>.15?1.5:throttle<0?3:7,truck,truckHeading,truckMass/12000,dt);const oldX=truck.position.x,oldZ=truck.position.z,oldH=truckHeading;const oldContact=bucketContact();truckHeading+=steer*truckSpeed*dt*.22;truck.rotation.y=truckHeading;const nx=clamp(truck.position.x-Math.sin(truckHeading)*truckSpeed*dt,-20,20),nz=clamp(truck.position.z-Math.cos(truckHeading)*truckSpeed*dt,-35,35);truck.position.x=nx;truck.position.z=nz;if(vehicleOverlap()||(bucketContact().solid&&!oldContact.solid)){truck.position.x=oldX;truck.position.z=oldZ;truckHeading=oldH;truck.rotation.y=oldH;truckSpeed=0;}bedAngle=clamp(bedAngle+((actions.dump||keys.x?1:0)-(actions.dig||keys[' ']?1:0))*dt*.45,0,1.05);}
 updateTruckGround(dt);bed.rotation.x=bedAngle;gate.rotation.x=-clamp((bedAngle-.2)*2,0,1.4);truck.updateWorldMatrix(true,true);
 if(bedAngle>.38&&truckMass>0){const p=bed.localToWorld(new T.Vector3(0,.15,.5));const dropped=depositTruckSoil(p.x,p.z,Math.min(truckMass,LOOSE*3*dt*(bedAngle-.38)/.67));truckMass-=dropped;emitEarth(p,dropped,false);}
 truckCargo.visible=truckMass>.01;truckCargo.scale.y=Math.max(.001,truckMass/(TRUCK_CAP*LOOSE));truckCargo.position.y=.1+.5*truckCargo.scale.y;
@@ -1326,9 +1340,14 @@ ui('settingsBtn').onclick=()=>{clearControls();ui('settings').style.display='blo
 let line=null;function addStake(p){if(stakes.length>=2){notify('Remova as estacas para definir nova linha.');return;}let y=Number(ui('stakeHeight').value);if(!Number.isFinite(y))return;let mesh=box(.12,1.5,.12,yellow,p.x,y+.75,p.z);stakes.push({x:p.x,z:p.z,y,mesh});if(stakes.length===2){let [a,b]=stakes;line=new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(a.x,a.y+.1,a.z),new T.Vector3(b.x,b.y+.1,b.z)]),new T.LineBasicMaterial({color:0xffff00,depthTest:false}));scene.add(line);ui('stakeInfo').textContent='Inclinação: '+(100*(b.y-a.y)/Math.max(.01,Math.hypot(b.x-a.x,b.z-a.z))).toFixed(1)+'%';}else ui('stakeInfo').textContent='1 estaca colocada';}
 ui('stakeBtn').onclick=()=>{clearControls();ui('survey').style.display='block';};ui('closeSurvey').onclick=()=>ui('survey').style.display='none';ui('placeStake').onclick=()=>{placing=true;ui('survey').style.display='none';notify('Clique no terreno para posicionar a estaca.',5);};ui('clearStakes').onclick=()=>{stakes.forEach(a=>scene.remove(a.mesh));stakes.length=0;if(line)scene.remove(line);line=null;ui('stakeInfo').textContent='';};ui('assist').onchange=e=>assisted=e.target.checked;ui('freeMode').onchange=e=>freeMode=e.target.checked;
 const audit=document.createElement('div');audit.id='soilAudit';audit.style.cssText='position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:15;background:#17251dcc;color:white;padding:5px 9px;border-radius:6px;font:11px sans-serif;pointer-events:none;white-space:nowrap';audit.textContent='Balanço de massa: 0 kg';ui('missionDetails').append(audit);audit.style.cssText='font-size:10px;margin-top:8px;white-space:normal;color:#ddd';
-const instruments=document.createElement('div');instruments.style.cssText='position:absolute;top:58px;left:50%;transform:translateX(-50%);display:flex;gap:5px;pointer-events:none;z-index:4';
+const instruments=document.createElement('div');instruments.id='instruments';instruments.style.cssText='display:flex;gap:5px;pointer-events:none;z-index:4';const instrumentStyle=document.createElement('style');instrumentStyle.textContent='#instruments{position:absolute;bottom:var(--safe-bottom);left:calc(50% + 85px)} @media(max-width:850px),(pointer:coarse){#instruments{left:50%;transform:translateX(-50%);bottom:calc(var(--safe-bottom) + 65px)}}';document.head.append(instrumentStyle);
 for(const [id,label,unit] of [['speedDial','VELOCIDADE','km/h'],['pressureDial','PRESSÃO EST.','bar'],['forceDial','ESFORÇO EST.','%']]){const d=document.createElement('div');d.style.cssText='background:#17251de0;border:1px solid #ffffff30;border-radius:8px;padding:4px;text-align:center;width:76px;font:9px system-ui;color:#ddd';d.innerHTML=`${label}<svg viewBox="0 0 72 40" width="68" height="38"><path d="M6 35 A30 30 0 0 1 66 35" fill="none" stroke="#65736b" stroke-width="5"/><path d="M57 14 A30 30 0 0 1 66 35" fill="none" stroke="#e65d48" stroke-width="5"/><line id="${id}Needle" x1="36" y1="35" x2="9" y2="35" stroke="#efb54a" stroke-width="2.5"/><circle cx="36" cy="35" r="3" fill="#efb54a"/></svg><div id="${id}Value">0 ${unit}</div>`;instruments.append(d);}ui('hud').append(instruments);
-function updateInstruments(){const working=!!(actions.dig||actions.dump||keys[' ']||keys.x);const demand=activeVehicle?(working?Math.min(1,.25+.65*truckMass/(TRUCK_CAP*LOOSE)):0):hydraulicDemand;const speed=activeVehicle?Math.abs(truckSpeed)*3.6:actualSpeed;for(const [id,value,max,unit] of [['speedDial',speed,30,'km/h'],['pressureDial',25+295*demand,320,'bar'],['forceDial',100*demand,100,'%']]){ui(id+'Needle').setAttribute('transform',`rotate(${180*clamp(value/max,0,1)} 36 35)`);ui(id+'Value').textContent=Math.round(value)+' '+unit;ui(id+'Value').style.color=value/max>=.95?'#ff7966':'#ddd';}}
+let filteredDemand=0,displaySpeed=0;
+function updateInstruments(dt){const working=!!(actions.dig||actions.dump||keys[' ']||keys.x);const demand=activeVehicle?clamp(.05+(bedAngle>.02?.12*truckMass/(TRUCK_CAP*LOOSE):0)+(working?.25+.65*truckMass/(TRUCK_CAP*LOOSE):0),0,1):hydraulicDemand;
+ filteredDemand+=(demand-filteredDemand)*(1-Math.exp(-dt/(demand>filteredDemand?.45:.75)));
+ const speed=activeVehicle?Math.abs(truckSpeed)*3.6:actualSpeed;displaySpeed+=(speed-displaySpeed)*(1-Math.exp(-dt/.18));
+ for(const [id,value,max,unit] of [['speedDial',displaySpeed,30,'km/h'],['pressureDial',25+295*filteredDemand,320,'bar'],['forceDial',100*filteredDemand,100,'%']]){ui(id+'Needle').setAttribute('transform',`rotate(${180*clamp(value/max,0,1)} 36 35)`);ui(id+'Value').textContent=Math.round(value)+' '+unit;ui(id+'Value').style.color=value/max>=.95?'#ff7966':'#ddd';}}
+
 let last = performance.now();
 function loop(ms) {
     requestAnimationFrame(loop);
@@ -1347,7 +1366,7 @@ function loop(ms) {
         auditSoil(dt);
         updateMission();
         updateHUD(dt);
-        updateInstruments();
+        updateInstruments(dt);
     }
     updateCamera();
     renderer.render(scene, camera);
@@ -1372,7 +1391,7 @@ updateCamera();
 requestAnimationFrame(loop);
 // ==========================================
 // RECONSTRUÇÃO — OPERAÇÃO AURORA
-// VERSÃO 0.5.4
+// VERSÃO 0.5.5
 // ==========================================
 </script>
 </body>
